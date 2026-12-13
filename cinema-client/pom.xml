@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.cinema</groupId>
+        <artifactId>cinema-ticket-system</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>cinema-client</artifactId>
+    <packaging>jar</packaging>
+
+    <name>Cinema Client</name>
+    <description>Ứng dụng Client GUI đặt vé xem phim kết nối Socket TCP</description>
+
+    <dependencies>
+        <!-- Module dùng chung -->
+        <dependency>
+            <groupId>com.cinema</groupId>
+            <artifactId>cinema-shared</artifactId>
+        </dependency>
+
+        <!-- Giao diện Client (Swing + FlatLaf) -->
+        <dependency>
+            <groupId>com.formdev</groupId>
+            <artifactId>flatlaf</artifactId>
+        </dependency>
+
+        <!-- Hiển thị mã QR thanh toán / vé trên Client -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>javase</artifactId>
+        </dependency>
+    </dependencies>
+</project>
