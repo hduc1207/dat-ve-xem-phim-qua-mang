@@ -3,11 +3,9 @@ package com.cinema.server;
 import com.cinema.server.config.AppConfig;
 import com.cinema.server.config.DatabaseManager;
 import com.cinema.server.integration.mail.EmailService;
-import com.cinema.server.integration.payment.MoMoGateway;
-import com.cinema.server.integration.payment.MockPaymentGateway;
 import com.cinema.server.integration.payment.PaymentCallbackServer;
 import com.cinema.server.integration.payment.PaymentGateway;
-import com.cinema.server.integration.payment.VnPayGateway;
+import com.cinema.server.integration.payment.PayOsGateway;
 import com.cinema.server.integration.sms.SmsService;
 import com.cinema.server.integration.sms.TwilioSmsService;
 import com.cinema.server.network.ClientSessionRegistry;
@@ -37,6 +35,9 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -94,14 +95,12 @@ public class ServerApplication {
 
         // Tầng Integration (Payment, Email, SMS)
         Map<PaymentMethod, PaymentGateway> paymentGateways = new EnumMap<>(PaymentMethod.class);
-        if (config.isMockPaymentEnabled()) {
-            paymentGateways.put(PaymentMethod.MOCK, new MockPaymentGateway(config));
-            log.info("Cổng thanh toán MOCK đang được bật (payment.mode=MOCK).");
-        } else {
-            log.info("Cổng thanh toán MOCK đã tắt (payment.mode={}).", config.getPaymentMode());
+        PayOsGateway payOs = new PayOsGateway(config);
+        paymentGateways.put(PaymentMethod.PAYOS, payOs);
+        if (!payOs.isConfigured()) {
+            log.warn("Chưa cấu hình payOS (PAYOS_CLIENT_ID / PAYOS_API_KEY / PAYOS_CHECKSUM_KEY trong .env)"
+                    + " -> khách sẽ không thanh toán được.");
         }
-        paymentGateways.put(PaymentMethod.VNPAY, new VnPayGateway(config));
-        paymentGateways.put(PaymentMethod.MOMO, new MoMoGateway(config));
 
         EmailService emailService = new EmailService(config);
         SmsService smsService = new TwilioSmsService(config);
@@ -154,6 +153,12 @@ public class ServerApplication {
                 config.getPaymentCallbackPort(),
                 paymentGateways,
                 bookingService::handlePaymentCallback);
+        // Tự hỏi payOS trạng thái các đơn đang chờ -> biết khách đã chuyển khoản mà không cần webhook
+        ScheduledExecutorService paymentPoller = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "payos-status-poller");
+            t.setDaemon(true);
+            return t;
+        });
         SeatHoldExpirationTask expirationTask = new SeatHoldExpirationTask(
                 ticketManager,
                 config.getSeatCleanupIntervalSeconds());
@@ -192,6 +197,7 @@ public class ServerApplication {
             socketServer.close();
             sessionRegistry.close();
             callbackServer.close();
+            paymentPoller.shutdownNow();
             expirationTask.close();
             notificationDispatcher.close();
             databaseManager.close();
@@ -201,6 +207,9 @@ public class ServerApplication {
         try {
             expirationTask.start();
             callbackServer.start();
+            int pollSeconds = config.getPayOsPollIntervalSeconds();
+            paymentPoller.scheduleWithFixedDelay(bookingService::pollPendingPayments,
+                    pollSeconds, pollSeconds, TimeUnit.SECONDS);
             socketServer.start();
             if (discoveryServer != null) {
                 discoveryServer.start();

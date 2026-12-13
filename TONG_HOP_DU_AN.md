@@ -35,7 +35,7 @@ flowchart LR
         CH["ClientHandler + ClientSessionRegistry (Token + Grace Period)"]
         UDP_S["UdpDiscoveryServer (UDP:8889)"]
         BIZ["AuthService, TicketManager, BookingService, SeatHoldExpirationTask"]
-        PAY["PaymentCallbackServer (HTTP:8080) + VnPay / MoMo / Mock"]
+        PAY["PaymentCallbackServer (HTTP:8080) + payOS"]
         NOTI["NotificationDispatcher + EmailService (QR) + TwilioSmsService"]
         DB[("SQL Server (HikariCP)\nCinemaBookingDB")]
 
@@ -84,8 +84,8 @@ flowchart LR
   * `TicketManager` & `SeatHoldExpirationTask`: giữ/nhả ghế đồng bộ theo suất chiếu, giới hạn tối đa `8` ghế/lần giữ (`seat.max.per.hold`), tự động thu hồi ghế hết hạn TTL (`300s`, quét mỗi `5s`).
   * `BookingService` & `BookingRepository`: quy trình đặt vé 2 bước, khôi phục đơn `PENDING_PAYMENT` từ SQL Server sau restart, xử lý callback idempotent, phân loại trạng thái `PAID_EXPIRED` nếu tiền về sau khi hết hạn giữ ghế, LRU cache 500 đơn hoàn tất.
 * **Tích hợp thanh toán & Thông báo (`integration/`):**
-  * `PaymentCallbackServer`: `HttpServer` nhúng cổng `8080` phục vụ ReturnURL & IPN (`/api/payment/vnpay-return`, `/api/payment/vnpay-ipn`, `/api/payment/momo-return`, `/api/payment/momo-ipn`, `/api/payment/mock-confirm`).
-  * `VnPayGateway` (HMAC-SHA512 + `querydr`), `MoMoGateway` (HMAC-SHA256 + REST POST), `MockPaymentGateway` (bật/tắt qua `payment.mode`).
+  * `PaymentCallbackServer`: `HttpServer` nhúng cổng `8080` phục vụ trang quay về `/api/payment/payos-return` và webhook `/api/payment/payos-webhook` của payOS.
+  * `PayOsGateway`: tạo link thanh toán + mã VietQR (ký HMAC-SHA256), Server tự hỏi trạng thái định kỳ, hủy link khi hủy đơn, xác thực chữ ký webhook.
   * `NotificationDispatcher`, `EmailService` (gửi hóa đơn HTML kèm ảnh QR PNG inline), `QrCodeGenerator` (ZXing), `TwilioSmsService`.
 
 ### 2.3. Module máy khách (`cinema-client`)
@@ -123,7 +123,7 @@ flowchart LR
 | **Nền tảng & Build** | Java JDK & Maven Multi-module | `JDK 24` / `Maven 3.9+` | Virtual Threads, TCP/TLS (`SSLServerSocket`/`SSLSocket`), UDP (`DatagramSocket`), `HttpClient`, `com.sun.net.httpserver.HttpServer`, `ObjectInputFilter`, `PBKDF2WithHmacSHA256`, `Mac` (HMAC) |
 | **CSDL & Pool** | SQL Server + `mssql-jdbc` + HikariCP | `13.2.1.jre11` / `5.1.0` | Lưu trữ giao dịch ACID, connection pooling hiệu năng cao, chuẩn hóa UTC |
 | **Cấu hình & Log** | `dotenv-java` + `slf4j-api` / `slf4j-simple` | `3.0.0` / `2.0.13` | Tách thông số cấu hình (`application.properties`, `client.properties`) khỏi bí mật (`.env`) và ghi log vận hành |
-| **JSON & Web API** | Gson | `2.10.1` | Tạo/đọc JSON khi gọi REST API MoMo, VNPay `querydr` và trả phản hồi IPN |
+| **JSON & Web API** | Gson | `2.10.1` | Tạo/đọc JSON khi gọi REST API payOS và đọc webhook |
 | **Email & QR Code** | Eclipse Angus Mail (Jakarta Mail) + ZXing | `2.0.2` / `3.5.3` | Gửi email vé HTML qua SMTP STARTTLS (587) kèm ảnh mã QR PNG nhúng inline |
 | **UI Dependency (chuẩn bị)** | FlatLaf | `3.4.1` | Khai báo sẵn trong `pom.xml` cho giai đoạn dựng Swing GUI |
 | **Kiểm thử** | JUnit Jupiter | `5.10.2` | Kiểm thử đơn vị, bảo mật, tải đồng thời, TLS, khôi phục phiên và UDP Discovery |

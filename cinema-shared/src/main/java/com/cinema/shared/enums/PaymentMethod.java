@@ -4,9 +4,8 @@ package com.cinema.shared.enums;
  * Phương thức thanh toán được hỗ trợ.
  */
 public enum PaymentMethod {
-    VNPAY("VNPay Sandbox"),
-    MOMO("Ví MoMo Sandbox"),
-    MOCK("Thanh toán giả lập (Demo)");
+    /** Chuyển khoản ngân hàng qua mã VietQR của payOS (https://payos.vn). */
+    PAYOS("Chuyển khoản VietQR (payOS)");
 
     private final String displayName;
 

@@ -1,9 +1,8 @@
 package com.cinema.server;
 
 import com.cinema.server.config.AppConfig;
-import com.cinema.server.integration.payment.MoMoGateway;
 import com.cinema.server.integration.payment.PaymentGateway;
-import com.cinema.server.integration.payment.VnPayGateway;
+import com.cinema.server.integration.payment.PayOsGateway;
 import com.cinema.server.network.ClientSessionRegistry;
 import com.cinema.server.network.SocketServer;
 import com.cinema.server.repository.MovieRepository;
@@ -44,27 +43,15 @@ class LowSeverityFixesTest {
     }
 
     @Test
-    void t02_t03_shouldDefaultTrustServerCertificateToFalseAndAllowConfigurableMoMoUrls() {
+    void t02_t03_shouldDefaultTrustServerCertificateToFalseAndDefaultPayOsUrls() {
         AppConfig emptyDefaults = new AppConfig(new Properties());
         assertFalse(emptyDefaults.isDbTrustServerCertificate(),
                 "Mặc định trong code phải là false khi không cấu hình dev override");
 
-        assertTrue(emptyDefaults.getMoMoReturnUrl().endsWith("/api/payment/momo-return"));
-        assertTrue(emptyDefaults.getMoMoIpnUrl().endsWith("/api/payment/momo-ipn"));
-
-        AppConfig customMoMo = new AppConfig(new Properties()) {
-            @Override
-            public String getMoMoReturnUrl() {
-                return "https://public.example.com/api/payment/momo-return";
-            }
-
-            @Override
-            public String getMoMoIpnUrl() {
-                return "https://public.example.com/api/payment/momo-ipn";
-            }
-        };
-        assertEquals("https://public.example.com/api/payment/momo-return", customMoMo.getMoMoReturnUrl());
-        assertEquals("https://public.example.com/api/payment/momo-ipn", customMoMo.getMoMoIpnUrl());
+        // URL quay về của payOS mặc định trỏ về HTTP callback nội bộ
+        assertTrue(emptyDefaults.getPayOsReturnUrl().endsWith("/api/payment/payos-return"));
+        assertTrue(emptyDefaults.getPayOsCancelUrl().endsWith("/api/payment/payos-return"));
+        assertEquals("https://api-merchant.payos.vn", emptyDefaults.getPayOsBaseUrl());
     }
 
     @Test
@@ -93,31 +80,11 @@ class LowSeverityFixesTest {
             }
         }
 
-        // Kiểm tra verifyCallback với chữ ký HMAC hợp lệ/sai
-        AppConfig cfg = new AppConfig(new Properties()) {
-            @Override
-            public String getVnPayHashSecret() {
-                return "SECRET_VNPAY";
-            }
-
-            @Override
-            public String getMoMoAccessKey() {
-                return "ACCESS";
-            }
-
-            @Override
-            public String getMoMoSecretKey() {
-                return "SECRET_MOMO";
-            }
-        };
-        VnPayGateway vnPay = new VnPayGateway(cfg);
-        PaymentGateway.PaymentCallbackResult badVnp = vnPay.verifyCallback(
-                Map.of("vnp_TxnRef", "BK-1", "vnp_SecureHash", "0000"));
-        assertFalse(badVnp.validSignature());
-
-        MoMoGateway moMo = new MoMoGateway(cfg);
-        PaymentGateway.PaymentCallbackResult badMoMo = moMo.verifyCallback(
-                Map.of("orderId", "BK-1", "signature", "0000"));
-        assertFalse(badMoMo.validSignature());
+        // Kiểm tra verifyCallback của payOS từ chối chữ ký sai
+        PayOsGateway payOs = new PayOsGateway(new PayOsGateway.Settings(
+                "cid", "key", "SECRET_PAYOS", "http://127.0.0.1:1", "http://r", "http://c", 300));
+        PaymentGateway.PaymentCallbackResult bad = payOs.verifyCallback(
+                Map.of("orderCode", "1", "amount", "1000", "signature", "0000"));
+        assertFalse(bad.validSignature());
     }
 }

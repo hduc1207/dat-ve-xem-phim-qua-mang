@@ -121,13 +121,8 @@ class NetworkStabilityImprovementsTest {
                     Thread.currentThread().interrupt();
                 }
                 return new PaymentInitResponse(
-                        "BK-SLOW", PaymentMethod.MOCK, null, "QR",
+                        "BK-SLOW", PaymentMethod.PAYOS, null, "QR",
                         BigDecimal.valueOf(90000), Instant.now().plusSeconds(300));
-            }
-
-            @Override
-            public BookingResultResponse confirmPayment(String bookingId, String clientId) {
-                return new BookingResultResponse(bookingId, BookingStatus.PAID, List.of(), BigDecimal.ZERO, "OK");
             }
 
             @Override
@@ -174,7 +169,7 @@ class NetworkStabilityImprovementsTest {
                 // Gửi lệnh INIT_PAYMENT chậm
                 Message slowReq = Message.request(MessageType.INIT_PAYMENT, "CLI",
                         new ConfirmBookingRequest("ST-01", List.of("A1"),
-                                new User("U1", "A", "a@example.com", "0901"), PaymentMethod.MOCK));
+                                new User("U1", "A", "a@example.com", "0901"), PaymentMethod.PAYOS));
                 oos.reset();
                 oos.writeObject(slowReq);
                 oos.flush();

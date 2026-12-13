@@ -334,12 +334,6 @@ public class BookingController implements AutoCloseable {
         return init;
     }
 
-    public BookingResultResponse confirmMockPayment(String bookingId) throws CinemaException {
-        Message res = request(MessageType.CONFIRM_PAYMENT, bookingId);
-        stopCountdown();
-        return res.getPayloadAs(BookingResultResponse.class);
-    }
-
     public BookingResultResponse checkPaymentStatus(String bookingId) throws CinemaException {
         Message res = request(MessageType.CHECK_PAYMENT_STATUS, bookingId);
         return res.getPayloadAs(BookingResultResponse.class);

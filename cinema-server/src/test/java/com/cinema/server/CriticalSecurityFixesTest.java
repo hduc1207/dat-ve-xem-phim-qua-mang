@@ -1,7 +1,7 @@
 package com.cinema.server;
 
 import com.cinema.server.config.AppConfig;
-import com.cinema.server.integration.payment.MockPaymentGateway;
+import com.cinema.server.integration.payment.PayOsGateway;
 import com.cinema.server.integration.payment.PaymentCallbackServer;
 import com.cinema.server.integration.payment.PaymentGateway;
 import com.cinema.server.network.ClientSessionRegistry;
@@ -56,53 +56,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CriticalSecurityFixesTest {
 
     @Test
-    void nt01_shouldBlockMockPaymentWhenDisabledAndRejectMismatchedCallbackMethod() throws Exception {
+    void nt01_shouldRejectPaymentWhenGatewayNotConfigured() throws Exception {
         StubSeatRepo seatRepo = new StubSeatRepo();
         StubBookingRepo bookingRepo = new StubBookingRepo(seatRepo);
         ClientSessionRegistry registry = new ClientSessionRegistry();
         TicketManager ticketManager = new TicketManager(
                 new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300);
 
-        PaymentGateway stubVnPay = new PaymentGateway() {
-            @Override
-            public PaymentMethod getSupportedMethod() {
-                return PaymentMethod.VNPAY;
-            }
-
-            @Override
-            public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String info, String ip) {
-                return new PaymentCreationResult("https://sandbox.vnpay/pay", "qr", bookingId);
-            }
-
-            @Override
-            public PaymentCallbackResult verifyCallback(Map<String, String> params) {
-                return new PaymentCallbackResult(true, true, params.get("vnp_TxnRef"), "TX-1", "OK");
-            }
-        };
-
-        // Chế độ không bật MOCK (payment.mode != MOCK)
-        BookingService bookingService = new BookingService(
-                bookingRepo, ticketManager, registry, Map.of(PaymentMethod.VNPAY, stubVnPay), null);
+        // Server chưa cấu hình cổng thanh toán nào (thiếu khóa payOS trong .env)
+        BookingService bookingService = new BookingService(bookingRepo, ticketManager, registry, Map.of(), null);
 
         ticketManager.holdSeats("ST-01", List.of("B1"), "CLI-1");
         User customer = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
 
-        // Không cho phép chọn MOCK khi server tắt MOCK
         assertThrows(InvalidBookingException.class, () -> bookingService.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("B1"), customer, PaymentMethod.MOCK), "CLI-1"));
+                new ConfirmBookingRequest("ST-01", List.of("B1"), customer, PaymentMethod.PAYOS), "CLI-1"));
 
-        // Tạo đơn bằng VNPAY
-        PaymentInitResponse vnPayInit = bookingService.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("B1"), customer, PaymentMethod.VNPAY), "CLI-1");
-
-        // Không cho phép dùng callback MOCK để chốt đơn VNPAY
-        assertThrows(InvalidBookingException.class, () -> bookingService.handlePaymentCallback(
-                PaymentMethod.MOCK,
-                new PaymentGateway.PaymentCallbackResult(true, true, vnPayInit.getBookingId(), "FAKE", "Mock"),
-                "raw"));
-
+        // Ghế vẫn đang được giữ cho khách (chưa bị nhả)
         assertEquals(SeatStatus.HOLDING, seatRepo.seat.getStatus());
-        assertEquals(BookingStatus.PENDING_PAYMENT, bookingRepo.status);
     }
 
     @Test
@@ -113,34 +84,17 @@ class CriticalSecurityFixesTest {
         TicketManager ticketManager = new TicketManager(
                 new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300);
 
-        PaymentGateway stubVnPay = new PaymentGateway() {
-            @Override
-            public PaymentMethod getSupportedMethod() {
-                return PaymentMethod.VNPAY;
-            }
-
-            @Override
-            public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String info, String ip) {
-                return new PaymentCreationResult("https://sandbox.vnpay/pay", "qr", bookingId);
-            }
-
-            @Override
-            public PaymentCallbackResult verifyCallback(Map<String, String> params) {
-                return new PaymentCallbackResult(false, false, params.get("vnp_TxnRef"), null, "Bad sig");
-            }
-        };
-
         BookingService bookingService = new BookingService(
-                bookingRepo, ticketManager, registry, Map.of(PaymentMethod.VNPAY, stubVnPay), null);
+                bookingRepo, ticketManager, registry, Map.of(PaymentMethod.PAYOS, new FakePayOsGateway()), null);
 
         ticketManager.holdSeats("ST-01", List.of("B1"), "CLI-OWNER");
         User customer = new User("USR-1", "Owner", "owner@example.com", "0901234567");
         PaymentInitResponse init = bookingService.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("B1"), customer, PaymentMethod.VNPAY), "CLI-OWNER");
+                new ConfirmBookingRequest("ST-01", List.of("B1"), customer, PaymentMethod.PAYOS), "CLI-OWNER");
 
         // Kẻ tấn công gửi callback sai chữ ký
         CinemaException ex = assertThrows(CinemaException.class, () -> bookingService.handlePaymentCallback(
-                PaymentMethod.VNPAY,
+                PaymentMethod.PAYOS,
                 new PaymentGateway.PaymentCallbackResult(false, false, init.getBookingId(), null, "Sai chữ ký"),
                 "forged"));
         assertEquals(ErrorCode.PAYMENT_FAILED, ex.getErrorCode());
@@ -197,90 +151,71 @@ class CriticalSecurityFixesTest {
     }
 
     @Test
-    void nt04_paymentCallbackServerShouldEscapeHtmlAndHideMockWhenDisabled() throws Exception {
-        AppConfig config = new AppConfig();
-        PaymentGateway stubMoMo = new PaymentGateway() {
-            @Override
-            public PaymentMethod getSupportedMethod() {
-                return PaymentMethod.MOMO;
-            }
+    void nt04_paymentCallbackServerShouldEscapeHtmlAndVerifyPayOsWebhookSignature() throws Exception {
+        String checksumKey = "test-checksum-key";
+        PayOsGateway payOs = new PayOsGateway(new PayOsGateway.Settings(
+                "cid", "key", checksumKey, "http://127.0.0.1:1", "http://r", "http://c", 300));
+        List<String> processed = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-            @Override
-            public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String info, String ip) {
-                return new PaymentCreationResult("", "", bookingId);
-            }
-
-            @Override
-            public PaymentCallbackResult verifyCallback(Map<String, String> params) {
-                return new PaymentCallbackResult(true, false, params.get("orderId"), null, params.get("message"));
-            }
-        };
-
-        // Không đăng ký MOCK gateway
         try (PaymentCallbackServer callbackServer = new PaymentCallbackServer(
                 0,
-                Map.of(PaymentMethod.MOMO, stubMoMo),
+                Map.of(PaymentMethod.PAYOS, payOs),
                 (method, result, raw) -> {
+                    processed.add(result.bookingId());
                     throw new IllegalStateException("Secret SQL table \"Users\" error");
                 })) {
             callbackServer.start();
             int port = callbackServer.getActualPort();
             HttpClient http = HttpClient.newHttpClient();
 
-            // 1. Endpoint /api/payment/mock-confirm không tồn tại khi MOCK tắt (trả 404 từ HttpServer)
+            // 1. Các endpoint cũ (mock/VNPay/MoMo) không còn tồn tại
             HttpResponse<String> mockRes = http.send(
                     HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/payment/mock-confirm?bookingId=BK-1"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             assertEquals(404, mockRes.statusCode());
 
-            // 2. HTML error không lộ exception nội bộ & có security headers
-            HttpResponse<String> htmlErrRes = http.send(
+            // 2. Trang quay về escape XSS và có security headers
+            HttpResponse<String> returnRes = http.send(
                     HttpRequest.newBuilder(URI.create("http://localhost:" + port
-                            + "/api/payment/momo-return?orderId=BK-1&message=%3Cscript%3Ealert(1)%3C/script%3E"))
+                            + "/api/payment/payos-return?orderCode=%3Cscript%3Ealert(1)%3C/script%3E&cancel=false"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            assertEquals(400, htmlErrRes.statusCode());
-            assertFalse(htmlErrRes.body().contains("<script>"));
-            assertFalse(htmlErrRes.body().contains("Secret SQL table"));
-            assertEquals("nosniff", htmlErrRes.headers().firstValue("X-Content-Type-Options").orElse(""));
+            assertEquals(200, returnRes.statusCode());
+            assertFalse(returnRes.body().contains("<script>"));
+            assertTrue(returnRes.body().contains("&lt;script&gt;"));
+            assertEquals("nosniff", returnRes.headers().firstValue("X-Content-Type-Options").orElse(""));
 
-            // 3. MoMo IPN trả JSON hợp lệ do Gson tạo, không vỡ bởi dấu ngoặc kép trong exception
-            HttpResponse<String> ipnRes = http.send(
-                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/payment/momo-ipn"))
-                            .header("Content-Type", "application/json")
-                            .POST(HttpRequest.BodyPublishers.ofString("{\"orderId\":\"BK-1\",\"message\":\"err\"}"))
-                            .build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            assertEquals(500, ipnRes.statusCode());
-            JsonObject parsed = JsonParser.parseString(ipnRes.body()).getAsJsonObject();
-            assertTrue(parsed.has("message"));
-            assertFalse(parsed.get("message").getAsString().contains("Secret SQL table"));
-        }
+            // 3. Webhook sai chữ ký -> 400, không xử lý đơn
+            String forged = "{\"code\":\"00\",\"desc\":\"success\",\"success\":true,"
+                    + "\"data\":{\"orderCode\":254200972,\"amount\":90000,\"code\":\"00\",\"desc\":\"ok\",\"reference\":\"R1\"},"
+                    + "\"signature\":\"deadbeef\"}";
+            HttpResponse<String> forgedRes = postJson(http, port, forged);
+            assertEquals(400, forgedRes.statusCode());
+            assertTrue(processed.isEmpty());
 
-        // 4. Kiểm tra HTML thành công cũng escape XSS trong message/orderId
-        try (PaymentCallbackServer xssServer = new PaymentCallbackServer(
-                0,
-                Map.of(PaymentMethod.MOCK, new MockPaymentGateway(config) {
-                    @Override
-                    public PaymentCallbackResult verifyCallback(Map<String, String> params) {
-                        return new PaymentCallbackResult(true, true, params.get("bookingId"), "TX", "<script>alert(1)</script>");
-                    }
-                }),
-                (method, result, raw) -> {})) {
-            xssServer.start();
-            int port = xssServer.getActualPort();
-            HttpClient http = HttpClient.newHttpClient();
-            HttpResponse<String> okRes = http.send(
-                    HttpRequest.newBuilder(URI.create("http://localhost:" + port
-                            + "/api/payment/mock-confirm?bookingId=%3Cimg%20src=x%20onerror=alert(1)%3E"))
-                            .GET().build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            assertEquals(200, okRes.statusCode());
-            assertFalse(okRes.body().contains("<script>"));
-            assertFalse(okRes.body().contains("<img src=x"));
-            assertTrue(okRes.body().contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+            // 4. Webhook đúng chữ ký -> được xử lý; lỗi nội bộ không lộ ra ngoài, vẫn trả 200 cho payOS
+            String signData = "amount=90000&code=00&desc=ok&orderCode=254200972&reference=R1";
+            String signature = hmacHex(checksumKey, signData);
+            String valid = forged.replace("deadbeef", signature);
+            HttpResponse<String> validRes = postJson(http, port, valid);
+            assertEquals(200, validRes.statusCode());
+            assertFalse(validRes.body().contains("Secret SQL table"));
+            assertEquals(List.of("BK-0F26CC8C"), processed);
         }
+    }
+
+    private static HttpResponse<String> postJson(HttpClient http, int port, String body) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/payment/payos-webhook"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private static String hmacHex(String key, String data) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return java.util.HexFormat.of().formatHex(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static final class StubSeatRepo extends SeatRepository {

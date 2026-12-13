@@ -15,7 +15,7 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
   * `SeatStatus`: `AVAILABLE`, `HOLDING`, `BOOKED`.
   * `SeatType`: `STANDARD` (x1.0), `VIP` (x1.25), `COUPLE` (x2.0).
   * `BookingStatus`: `PENDING_PAYMENT`, `PAID`, `PAID_EXPIRED`, `CANCELLED`, `EXPIRED`, `FAILED`.
-  * `PaymentMethod`: `VNPAY`, `MOMO`, `MOCK`.
+  * `PaymentMethod`: `PAYOS` (chuyển khoản VietQR qua payOS).
   * `ErrorCode`: mã lỗi chuẩn hóa (`TICKET_SOLD_OUT`, `SEAT_HOLD_EXPIRED`, `AUTH_FAILED`, `EMAIL_ALREADY_EXISTS`, `UNAUTHORIZED`, `SESSION_EXPIRED`, `NETWORK_TIMEOUT`, ...).
 * **`exception/`**: `CinemaException` (gốc), `TicketSoldOutException`, `SeatHoldExpiredException`, `AuthException`, `InvalidBookingException`, `NetworkTimeoutException`.
 * **`model/`**: `User` (có `normalizeEmail`), `Movie`, `CinemaRoom`, `Showtime`, `Seat` (có copy constructor tạo snapshot an toàn), `Ticket`.
@@ -26,7 +26,7 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
 ### 1.2. Module `cinema-server` (`com.cinema.server`)
 * **Khởi chạy & Cấu hình (`config/`, `resources/`)**:
   * `ServerApplication`: điểm vào `main`, lắp ráp toàn bộ hệ thống và shutdown hook, dùng SLF4J logging.
-  * `AppConfig`: nạp `application.properties` kết hợp `.env` qua `dotenv-java` (tự tìm ở thư mục gốc hoặc `cinema-server/.env`), cấu hình `payment.mode`, `seat.max.per.hold`, `security.require.auth.for.booking`, `MOMO_RETURN_URL` / `MOMO_IPN_URL`, mặc định `db.trustServerCertificate=false` trong code.
+  * `AppConfig`: nạp `application.properties` kết hợp `.env` qua `dotenv-java` (tự tìm ở thư mục gốc hoặc `cinema-server/.env`), cấu hình payOS (`PAYOS_*`, `payment.payos.poll.seconds`), `seat.max.per.hold`, `security.require.auth.for.booking`, `MOMO_RETURN_URL` / `MOMO_IPN_URL`, mặc định `db.trustServerCertificate=false` trong code.
   * `DatabaseManager`: quản lý HikariCP Connection Pool tới SQL Server và chuẩn hóa thời gian UTC (`DATETIME2`).
   * Script DB: `cinema_booking_db.sql` (khởi tạo `CinemaBookingDB` gồm 8 bảng + dữ liệu mẫu tự sinh 128 ghế), `migration_user_auth.sql` và `migration_bookings_high_fixes.sql`.
 * **Tầng Truy vấn SQL Server (`repository/`)**:
@@ -42,7 +42,7 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
   * `BookingService`: kiểm tra `payment.mode`, đối chiếu phương thức & số tiền callback, xử lý callback idempotent trong `synchronized(showtimeLock)`, ghi `PAID_EXPIRED` nếu thanh toán trễ sau hết hạn, khôi phục đơn từ DB khi restart, giới hạn LRU cache 500 đơn, kích hoạt thông báo bất đồng bộ.
   * `NotificationDispatcher`: chạy thread pool riêng (4 worker) để gửi Email & SMS không làm nghẽn luồng Socket.
 * **Tích hợp ngoài (`integration/`)**:
-  * `payment/`: `PaymentGateway`, `MockPaymentGateway`, `VnPayGateway` (HMAC-SHA512 constant-time `MessageDigest.isEqual` + `querydr` qua `HttpClient`), `MoMoGateway` (HMAC-SHA256 constant-time + REST POST), `PaymentCallbackServer` (`HttpServer` nhúng cổng `8080`, có `/api/payment/vnpay-ipn`, escape HTML chống XSS & security headers).
+  * `payment/`: `PaymentGateway`, `PayOsGateway` (tạo link + VietQR, ký HMAC-SHA256, tra trạng thái `GET /v2/payment-requests/{orderCode}`, hủy link, xác thực chữ ký webhook), `PaymentCallbackServer` (`HttpServer` nhúng: trang quay về `/api/payment/payos-return` và webhook `/api/payment/payos-webhook`).
   * `mail/`: `QrCodeGenerator` (ZXing PNG), `EmailService` (Jakarta Mail SMTP TLS gửi hóa đơn HTML kèm ảnh QR inline).
   * `sms/`: `SmsService`, `TwilioSmsService` (Twilio REST API qua `HttpClient`, tự fallback ghi log nếu chưa cấu hình).
 * **Tests**: `AppConfigTest`, `ConcurrencyBookingLoadTest` (100 luồng TCP đồng thời tranh 1 ghế, đặt chéo, ngắt kết nối, hết hạn TTL), `CoreAuthAndBookingFlowTest`, `PaymentAndNotificationIntegrationTest`, `CriticalSecurityFixesTest` (NT-01..04), `HighSeverityFixesTest` (C-01..07), `MediumSeverityFixesTest` (TB-01..06), `LowSeverityFixesTest` (T-01..04), `NetworkStabilityImprovementsTest` (stream > 3 MB, 220 Virtual Thread connections, non-blocking `PING`), `TlsAndSessionReconnectTest` (mã hóa TLS, từ chối plaintext, Session Token, Grace Period, `RESUME_SESSION` & UDP LAN Discovery).
@@ -103,7 +103,7 @@ flowchart LR
         BS["BookingService"]
         ND["NotificationDispatcher"]
         PCS["PaymentCallbackServer (HTTP :8080)"]
-        PG["PaymentGateway (Mock / VNPay / MoMo)"]
+        PG["PaymentGateway (payOS)"]
         MAIL["EmailService + QrCodeGenerator"]
         SMS["TwilioSmsService"]
         REPO["Repositories (User, Movie, Showtime, Seat, Booking)"]
@@ -211,7 +211,7 @@ sequenceDiagram
    * Phía Server đặt `setSoTimeout` đọc socket (60s) và giới hạn số kết nối theo `server.thread.pool.size` (`200`); phía Client gửi heartbeat `PING` mỗi 20s và tự động ngắt/kích hoạt kết nối lại nếu thất bại 2 lần liên tiếp (phát hiện half-open connection).
    * Ngay khi kết nối xong, Server đẩy gói `WELCOME` chứa `clientId` (`CLI-XXXXXXXX`), giúp Client dùng `BookingController.isMyHeldSeat(seat)` phân biệt ghế do chính mình giữ với ghế của người khác.
 2. **Xử lý Đa luồng & Ghép Request–Response bất đồng bộ:**
-   * Phía Server, mỗi Client chạy trên **Virtual Threads** (Java 24) với luồng đọc tách riêng khỏi worker pool xử lý lệnh nặng (như gọi HTTP VNPay/MoMo) và `writerThread` riêng ghi vào socket, giúp `PING` luôn phản hồi tức thì.
+   * Phía Server, mỗi Client chạy trên **Virtual Threads** (Java 24) với luồng đọc tách riêng khỏi worker pool xử lý lệnh nặng (như gọi HTTP tới payOS) và `writerThread` riêng ghi vào socket, giúp `PING` luôn phản hồi tức thì.
    * Phía Client, `ServerListenerThread` đọc liên tục luồng dữ liệu từ Server: gói Push (`WELCOME`, `SEAT_UPDATED`, `BOOKING_COMPLETED`) được chuyển tới `ClientEventListener`, còn gói Response có `requestId` được khớp với `CompletableFuture` trong `RequestCallbackRegistry`.
 3. **Khắc phục Tranh chấp (Race Condition) khi Đặt vé 2 bước:**
    * **Bước 1 (`HOLD_SEATS`):** `TicketManager` khóa `synchronized` riêng theo từng `showtimeId` (suất chiếu khác nhau không chặn nhau). `SeatRepository` sắp xếp `seatIds` trước khi cập nhật trong SQL Transaction theo nguyên tắc *All-or-Nothing* (`WHERE Status = 'AVAILABLE'`). Nếu 1 ghế bị người khác nhanh tay hơn, toàn bộ giao dịch rollback và ném `TicketSoldOutException`.
@@ -220,7 +220,7 @@ sequenceDiagram
    * `SeatHoldExpirationTask` chạy định kỳ mỗi 5 giây quét `HoldExpiresAt <= now` để trả ghế về `AVAILABLE`, chuyển đơn `PENDING_PAYMENT` tương ứng sang `EXPIRED` và broadcast cho các Client đang xem.
    * Khi Client đóng kết nối có chủ đích (`DISCONNECT`/`LOGOUT`) hoặc chưa đăng nhập, `ClientHandler.cleanup()` hủy phiên và nhả toàn bộ ghế ngay lập tức. Nếu đã đăng nhập (`Session Token`) và bị rớt mạng đột ngột, Server giữ phiên và ghế trong **Grace Period** (`30s`); Client tự động kết nối lại theo **Exponential Backoff** (`1s → 2s → 4s...`) và gửi `RESUME_SESSION` để tiếp tục giao dịch không mất ghế. Nếu hết Grace Period mà Client chưa quay lại, Server tự động giải phóng ghế.
 5. **Tách Bất đồng bộ Thanh toán ngoài, Email QR & SMS:**
-   * `PaymentCallbackServer` lắng nghe cổng `8080` để nhận ReturnURL/IPN từ VNPay/MoMo hoặc Mock URL.
+   * `PaymentCallbackServer` lắng nghe cổng `8080` để nhận trang quay về và webhook từ payOS. Không có địa chỉ public thì Server vẫn biết kết quả nhờ tự hỏi payOS mỗi 3 giây (`BookingService.pollPendingPayments`).
    * Sau khi DB đã commit vé thành công, `NotificationDispatcher` đẩy tác vụ sinh QR (`ZXing`), gửi email (`Jakarta Mail`) và SMS (`Twilio`) sang thread pool riêng để không làm chậm phản hồi TCP.
 
 ---
@@ -234,7 +234,7 @@ sequenceDiagram
 | **Microsoft SQL Server JDBC** (`mssql-jdbc`) | `13.2.1.jre11` | `cinema-server` | Trình điều khiển kết nối SQL Server (`CinemaBookingDB`) |
 | **HikariCP** | `5.1.0` | `cinema-server` | Connection Pool hiệu năng cao cho đa luồng truy vấn DB |
 | **SLF4J (`slf4j-api`, `slf4j-simple`)** | `2.0.13` | `cinema-server` | Logging chuẩn cho HikariCP và Server |
-| **Gson** | `2.10.1` | `cinema-server` | Parse & tạo payload JSON khi giao tiếp REST API VNPay / MoMo |
+| **Gson** | `2.10.1` | `cinema-server` | Parse & tạo payload JSON khi giao tiếp REST API payOS |
 | **Eclipse Angus Mail** (`angus-mail` / Jakarta Mail 2.x) | `2.0.2` | `cinema-server` | Gửi email hóa đơn HTML qua SMTP TLS (cổng `587`) |
 | **ZXing** (`core`, `javase`) | `3.5.3` | `cinema-server`, `cinema-client` | Sinh ảnh mã QR PNG cho vé điện tử và thanh toán |
 | **Dotenv Java** (`dotenv-java`) | `3.0.0` | `cinema-server` | Nạp bí mật từ file `.env` (DB password, SMTP, API Keys) |
@@ -245,7 +245,7 @@ sequenceDiagram
 
 ## 5. Hướng dẫn Chạy Nhanh
 1. Chạy script [cinema_booking_db.sql](cinema-server/src/main/resources/db/cinema_booking_db.sql) trên SQL Server (`localhost:1433`).
-2. Copy [.env.example](.env.example) thành `.env` (ở thư mục gốc hoặc `cinema-server/.env`) và điền `DB_USERNAME`, `DB_PASSWORD` (và thông tin SMTP/VNPay/MoMo/Twilio nếu dùng).
+2. Copy [.env.example](.env.example) thành `.env` (ở thư mục gốc hoặc `cinema-server/.env`) và điền `DB_USERNAME`, `DB_PASSWORD` (và thông tin `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` lấy ở my.payos.vn, SMTP/Twilio nếu dùng).
 3. Chạy kiểm thử toàn bộ project (trên PowerShell nên đặt UTF-8 để hiển thị tiếng Việt có dấu):
    ```powershell
    chcp 65001; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

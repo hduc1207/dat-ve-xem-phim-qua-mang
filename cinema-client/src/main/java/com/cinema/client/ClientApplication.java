@@ -251,7 +251,7 @@ public class ClientApplication {
         System.out.println("  5. Xem sơ đồ ghế suất chiếu hiện tại");
         System.out.println("  6. Giữ ghế (HOLD_SEATS)");
         System.out.println("  7. Nhả ghế đang giữ (RELEASE_SEATS)");
-        System.out.println("  8. Khởi tạo & Xác nhận thanh toán (INIT/CONFIRM_PAYMENT)");
+        System.out.println("  8. Tạo đơn & mã thanh toán payOS (INIT_PAYMENT)");
         System.out.println("  9. Kiểm tra trạng thái / Hủy đơn đặt vé");
         System.out.println(" 10. Kiểm tra mạng (PING + Quét lại UDP LAN)");
         System.out.println("  0. Thoát (DISCONNECT)");
@@ -376,13 +376,7 @@ public class ClientApplication {
             return;
         }
 
-        System.out.println("Phương thức thanh toán: 1. MOCK (chốt ngay) | 2. VNPAY | 3. MOMO");
-        String methodChoice = readLine(scanner, "Chọn (mặc định 1): ");
-        PaymentMethod method = switch (methodChoice == null ? "1" : methodChoice) {
-            case "2" -> PaymentMethod.VNPAY;
-            case "3" -> PaymentMethod.MOMO;
-            default -> PaymentMethod.MOCK;
-        };
+        PaymentMethod method = PaymentMethod.PAYOS;
 
         User customer = controller.getCurrentUser();
         if (customer == null) {
@@ -404,15 +398,8 @@ public class ClientApplication {
         }
         System.out.println("  QR Data    : " + initRes.getQrData());
 
-        if (method == PaymentMethod.MOCK) {
-            String confirm = readLine(scanner, "Xác nhận thanh toán MOCK ngay? (y/n, mặc định y): ");
-            if (confirm == null || confirm.isBlank() || confirm.equalsIgnoreCase("y")) {
-                BookingResultResponse result = controller.confirmMockPayment(initRes.getBookingId());
-                pendingBookingId.set(null);
-                System.out.println("Thanh toán thành công: " + result.getMessage());
-                printTickets(result.getTickets());
-            }
-        }
+        System.out.println("  -> Mở URL trên (hoặc quét VietQR bằng app ngân hàng) để chuyển khoản.");
+        System.out.println("  -> Server sẽ tự xác nhận và đẩy vé về khi nhận được tiền (hoặc dùng mục kiểm tra trạng thái).");
     }
 
     private static void handleBookingManagement(BookingController controller,

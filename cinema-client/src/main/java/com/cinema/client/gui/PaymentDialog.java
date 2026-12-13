@@ -8,17 +8,13 @@ import com.cinema.shared.model.Showtime;
 import com.cinema.shared.protocol.dto.BookingResultResponse;
 import com.cinema.shared.protocol.dto.PaymentInitResponse;
 
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
-import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
-import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
-import java.awt.Component;
 import java.awt.Desktop;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
@@ -27,13 +23,14 @@ import java.net.URI;
 import java.util.List;
 
 /**
- * Hộp thoại thanh toán.
+ * Hộp thoại thanh toán qua payOS (chuyển khoản ngân hàng bằng mã VietQR).
  *
- * 1. Chọn phương thức (MOCK / VNPay / MoMo) -> "Tạo đơn"  (gửi INIT_PAYMENT, Server tạo đơn PENDING_PAYMENT)
- * 2a. MOCK: bấm "Xác nhận thanh toán" (CONFIRM_PAYMENT) -> nhận vé ngay.
- * 2b. VNPay/MoMo: mở trang thanh toán trên trình duyệt; khi cổng thanh toán báo về Server,
- *     Server sẽ đẩy gói BOOKING_COMPLETED xuống -> hộp thoại tự đóng và hiện vé.
- *     Có thể bấm "Kiểm tra trạng thái" (CHECK_PAYMENT_STATUS) để hỏi chủ động.
+ * 1. Bấm "Tạo mã QR" -> gửi INIT_PAYMENT; Server tạo đơn PENDING_PAYMENT và link payOS,
+ *    trả về chuỗi VietQR -> hiển thị thành mã QR.
+ * 2. Khách quét mã bằng app ngân hàng bất kỳ (hoặc bấm "Mở trang thanh toán").
+ * 3. Server tự hỏi payOS mỗi vài giây; khi thấy đã nhận đủ tiền, Server chốt vé và đẩy gói
+ *    BOOKING_COMPLETED xuống -> hộp thoại tự đóng và hiện vé.
+ *    Có thể bấm "Kiểm tra trạng thái" (CHECK_PAYMENT_STATUS) để hỏi ngay.
  */
 public class PaymentDialog extends JDialog {
 
@@ -42,9 +39,7 @@ public class PaymentDialog extends JDialog {
     private final Showtime showtime;
     private final List<String> seatIds;
 
-    private final JComboBox<PaymentMethod> methodBox = new JComboBox<>(PaymentMethod.values());
-    private final JButton createButton = UiUtils.button("Tạo đơn", UiUtils.SEAT_SELECTED);
-    private final JButton confirmButton = UiUtils.button("Xác nhận thanh toán (giả lập)", UiUtils.SUCCESS);
+    private final JButton createButton = UiUtils.button("Tạo mã QR", UiUtils.SEAT_SELECTED);
     private final JButton openBrowserButton = UiUtils.button("Mở trang thanh toán", UiUtils.SUCCESS);
     private final JButton checkButton = UiUtils.button("Kiểm tra trạng thái", null);
     private final JButton cancelButton = UiUtils.button("Hủy đơn", UiUtils.DANGER);
@@ -54,7 +49,7 @@ public class PaymentDialog extends JDialog {
     private PaymentInitResponse pending;       // đơn đã tạo (chờ thanh toán)
     private BookingResultResponse result;      // kết quả cuối cùng (đã thanh toán)
 
-    /** Nghe gói push BOOKING_COMPLETED trong lúc hộp thoại đang mở (dùng cho VNPay/MoMo). */
+    /** Nghe gói push BOOKING_COMPLETED trong lúc hộp thoại đang mở (Server chốt vé khi payOS báo đã nhận tiền). */
     private final ClientEventListener pushListener = new ClientEventListener() {
         @Override
         public void onBookingCompleted(BookingResultResponse r) {
@@ -74,16 +69,6 @@ public class PaymentDialog extends JDialog {
         this.showtime = showtime;
         this.seatIds = seatIds;
 
-        methodBox.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
-                                                          boolean selected, boolean focus) {
-                super.getListCellRendererComponent(list, value, index, selected, focus);
-                setText(((PaymentMethod) value).getDisplayName());
-                return this;
-            }
-        });
-
         JPanel summary = new JPanel(new GridLayout(0, 1, 0, 4));
         summary.add(UiUtils.header(showtime.getMovieTitle()));
         summary.add(new JLabel("Phòng: " + showtime.getRoomName() + "   |   Suất: "
@@ -94,8 +79,7 @@ public class PaymentDialog extends JDialog {
         summary.add(totalLabel);
 
         JPanel methodRow = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        methodRow.add(new JLabel("Phương thức:"));
-        methodRow.add(methodBox);
+        methodRow.add(new JLabel("Phương thức: " + PaymentMethod.PAYOS.getDisplayName()));
         methodRow.add(createButton);
         summary.add(methodRow);
         summary.add(bookingInfo);
@@ -104,7 +88,6 @@ public class PaymentDialog extends JDialog {
         actions.add(cancelButton);
         actions.add(checkButton);
         actions.add(openBrowserButton);
-        actions.add(confirmButton);
 
         JPanel content = UiUtils.padding(new JPanel(new BorderLayout(10, 10)), 16);
         content.add(summary, BorderLayout.NORTH);
@@ -113,7 +96,6 @@ public class PaymentDialog extends JDialog {
         setContentPane(content);
 
         createButton.addActionListener(e -> createBooking());
-        confirmButton.addActionListener(e -> confirmMock());
         openBrowserButton.addActionListener(e -> openBrowser());
         checkButton.addActionListener(e -> checkStatus());
         cancelButton.addActionListener(e -> cancelBooking());
@@ -139,40 +121,29 @@ public class PaymentDialog extends JDialog {
 
     /** Bật/tắt nút theo bước: chưa tạo đơn / đã tạo đơn. */
     private void setStep(boolean bookingCreated) {
-        methodBox.setEnabled(!bookingCreated);
         createButton.setEnabled(!bookingCreated);
-        boolean mock = bookingCreated && pending.getPaymentMethod() == PaymentMethod.MOCK;
-        confirmButton.setVisible(mock);
-        openBrowserButton.setVisible(bookingCreated && !mock);
+        openBrowserButton.setVisible(bookingCreated && pending.getPaymentUrl() != null);
         checkButton.setEnabled(bookingCreated);
         cancelButton.setEnabled(bookingCreated);
     }
 
     private void createBooking() {
-        PaymentMethod method = (PaymentMethod) methodBox.getSelectedItem();
         createButton.setEnabled(false);
         frame.call(this, "INIT_PAYMENT",
-                () -> controller.initPayment(showtime.getId(), seatIds, null, method),
+                () -> controller.initPayment(showtime.getId(), seatIds, null, PaymentMethod.PAYOS),
                 res -> {
                     pending = res;
                     bookingInfo.setText("<html>Mã đơn: <b>" + res.getBookingId() + "</b> — Số tiền: <b>"
-                            + UiUtils.money(res.getTotalAmount()) + "</b> — Trạng thái: chờ thanh toán</html>");
-                    String qrContent = res.getPaymentUrl() != null ? res.getPaymentUrl() : res.getQrData();
+                            + UiUtils.money(res.getTotalAmount()) + "</b><br>Quét mã bằng app ngân hàng để chuyển khoản."
+                            + " Vé sẽ tự hiện khi hệ thống nhận được tiền.</html>");
+                    // qrData là chuỗi VietQR -> app ngân hàng quét được trực tiếp
+                    String qrContent = res.getQrData() != null ? res.getQrData() : res.getPaymentUrl();
                     qrLabel.setIcon(UiUtils.qrIcon(qrContent, 240));
                     qrLabel.setText(qrLabel.getIcon() != null ? "" : "(không có mã QR)");
                     setStep(true);
                 },
                 err -> {
                     createButton.setEnabled(true);
-                    UiUtils.showError(this, err);
-                });
-    }
-
-    private void confirmMock() {
-        confirmButton.setEnabled(false);
-        frame.call(this, "CONFIRM_PAYMENT", () -> controller.confirmMockPayment(pending.getBookingId()), this::finish,
-                err -> {
-                    confirmButton.setEnabled(true);
                     UiUtils.showError(this, err);
                 });
     }

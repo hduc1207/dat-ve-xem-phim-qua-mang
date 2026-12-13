@@ -57,8 +57,6 @@ public class ClientHandler implements Runnable {
     public interface BookingCommandDelegate {
         PaymentInitResponse initPayment(ConfirmBookingRequest request, String clientId) throws CinemaException;
 
-        BookingResultResponse confirmPayment(String bookingId, String clientId) throws CinemaException;
-
         BookingResultResponse checkPaymentStatus(String bookingId, String clientId, String userId) throws CinemaException;
 
         boolean cancelBooking(String bookingId, String clientId) throws CinemaException;
@@ -66,12 +64,6 @@ public class ClientHandler implements Runnable {
         /** Sửa lỗi #4: phiên bản có userId để chủ đơn hủy được đơn từ phiên/máy khác. */
         default boolean cancelBooking(String bookingId, String clientId, String userId) throws CinemaException {
             return cancelBooking(bookingId, clientId);
-        }
-
-        /** Sửa lỗi #4: phiên bản có userId để chủ đơn xác nhận được đơn từ phiên/máy khác. */
-        default BookingResultResponse confirmPayment(String bookingId, String clientId, String userId)
-                throws CinemaException {
-            return confirmPayment(bookingId, clientId);
         }
 
         /** Danh sách đơn của người dùng (GET_MY_BOOKINGS). Mặc định rỗng để các delegate cũ/test không phải cài đặt. */
@@ -348,14 +340,6 @@ public class ClientHandler implements Runnable {
                         confirmReq.setCustomer(authenticatedUser);
                     }
                     yield Message.ok(requestId, type, bookingDelegate.initPayment(confirmReq, clientId));
-                }
-
-                case CONFIRM_PAYMENT -> {
-                    ensureAuthenticatedForBooking();
-                    ensureBookingDelegate();
-                    String bookingId = requirePayload(request, String.class);
-                    yield Message.ok(requestId, type,
-                            bookingDelegate.confirmPayment(bookingId, clientId, currentUserId()));
                 }
 
                 case CHECK_PAYMENT_STATUS -> {

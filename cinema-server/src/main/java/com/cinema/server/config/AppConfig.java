@@ -259,65 +259,41 @@ public class AppConfig {
         return getSecret("SMTP_FROM_NAME", "Cinema Ticket System");
     }
 
-    // --- Payment ---
-
-    public String getPaymentMode() {
-        return getProperty("payment.mode", "MOCK");
-    }
-
-    public boolean isMockPaymentEnabled() {
-        return "MOCK".equalsIgnoreCase(getPaymentMode());
-    }
+    // --- Payment (payOS) ---
 
     public int getPaymentCallbackPort() {
         return getIntProperty("payment.callback.port", 8080);
     }
 
-    public String getVnPayTmnCode() {
-        return getSecret("VNPAY_TMN_CODE", "");
+    public String getPayOsClientId() {
+        return getSecret("PAYOS_CLIENT_ID", "");
     }
 
-    public String getVnPayHashSecret() {
-        return getSecret("VNPAY_HASH_SECRET", "");
+    public String getPayOsApiKey() {
+        return getSecret("PAYOS_API_KEY", "");
     }
 
-    public String getVnPayPayUrl() {
-        return getSecret("VNPAY_PAY_URL", "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html");
+    public String getPayOsChecksumKey() {
+        return getSecret("PAYOS_CHECKSUM_KEY", "");
     }
 
-    public String getVnPayApiUrl() {
-        return getSecret("VNPAY_API_URL", "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction");
+    public String getPayOsBaseUrl() {
+        return getSecret("PAYOS_BASE_URL", "https://api-merchant.payos.vn");
     }
 
-    public String getVnPayReturnUrl() {
-        return getSecret("VNPAY_RETURN_URL",
-                "http://localhost:" + getPaymentCallbackPort() + "/api/payment/vnpay-return");
+    public String getPayOsReturnUrl() {
+        return getSecret("PAYOS_RETURN_URL",
+                "http://localhost:" + getPaymentCallbackPort() + "/api/payment/payos-return");
     }
 
-    public String getMoMoPartnerCode() {
-        return getSecret("MOMO_PARTNER_CODE", "");
+    public String getPayOsCancelUrl() {
+        return getSecret("PAYOS_CANCEL_URL",
+                "http://localhost:" + getPaymentCallbackPort() + "/api/payment/payos-return");
     }
 
-    public String getMoMoAccessKey() {
-        return getSecret("MOMO_ACCESS_KEY", "");
-    }
-
-    public String getMoMoSecretKey() {
-        return getSecret("MOMO_SECRET_KEY", "");
-    }
-
-    public String getMoMoEndpoint() {
-        return getSecret("MOMO_ENDPOINT", "https://test-payment.momo.vn/v2/gateway/api/create");
-    }
-
-    public String getMoMoReturnUrl() {
-        return getSecret("MOMO_RETURN_URL",
-                "http://localhost:" + getPaymentCallbackPort() + "/api/payment/momo-return");
-    }
-
-    public String getMoMoIpnUrl() {
-        return getSecret("MOMO_IPN_URL",
-                "http://localhost:" + getPaymentCallbackPort() + "/api/payment/momo-ipn");
+    /** Chu kỳ Server tự hỏi payOS trạng thái các đơn đang chờ (giây). */
+    public int getPayOsPollIntervalSeconds() {
+        return getIntProperty("payment.payos.poll.seconds", 3);
     }
 
     // --- Twilio SMS ---

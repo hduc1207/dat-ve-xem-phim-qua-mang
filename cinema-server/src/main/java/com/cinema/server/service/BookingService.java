@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -69,7 +70,6 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     private final ClientSessionRegistry sessionRegistry;
     private final Map<PaymentMethod, PaymentGateway> paymentGateways;
     private final NotificationDispatcher notificationDispatcher;
-    private final boolean mockPaymentEnabled;
 
     private final ConcurrentHashMap<String, PendingBookingContext> pendingBookings = new ConcurrentHashMap<>();
     private final Map<String, CompletedBookingCacheEntry> completedBookings = Collections.synchronizedMap(
@@ -84,7 +84,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     public BookingService(BookingRepository bookingRepository,
                           TicketManager ticketManager,
                           ClientSessionRegistry sessionRegistry) {
-        this(bookingRepository, ticketManager, sessionRegistry, Map.of(), null, true);
+        this(bookingRepository, ticketManager, sessionRegistry, Map.of(), null);
     }
 
     public BookingService(BookingRepository bookingRepository,
@@ -92,22 +92,11 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                           ClientSessionRegistry sessionRegistry,
                           Map<PaymentMethod, PaymentGateway> paymentGateways,
                           NotificationDispatcher notificationDispatcher) {
-        this(bookingRepository, ticketManager, sessionRegistry, paymentGateways, notificationDispatcher,
-                paymentGateways != null && paymentGateways.containsKey(PaymentMethod.MOCK));
-    }
-
-    public BookingService(BookingRepository bookingRepository,
-                          TicketManager ticketManager,
-                          ClientSessionRegistry sessionRegistry,
-                          Map<PaymentMethod, PaymentGateway> paymentGateways,
-                          NotificationDispatcher notificationDispatcher,
-                          boolean mockPaymentEnabled) {
         this.bookingRepository = bookingRepository;
         this.ticketManager = ticketManager;
         this.sessionRegistry = sessionRegistry;
         this.paymentGateways = paymentGateways != null ? paymentGateways : Map.of();
         this.notificationDispatcher = notificationDispatcher;
-        this.mockPaymentEnabled = mockPaymentEnabled;
     }
 
     @Override
@@ -116,13 +105,9 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
 
         String showtimeId = request.getShowtimeId();
         List<String> seatIds = request.getSeatIds().stream().distinct().sorted().toList();
-        PaymentMethod method = request.getPaymentMethod() != null ? request.getPaymentMethod() : PaymentMethod.MOCK;
+        PaymentMethod method = request.getPaymentMethod() != null ? request.getPaymentMethod() : PaymentMethod.PAYOS;
 
-        if (method == PaymentMethod.MOCK && !mockPaymentEnabled) {
-            throw new InvalidBookingException(ErrorCode.PAYMENT_FAILED,
-                    "Thanh toán giả lập (MOCK) đã bị tắt trên máy chủ");
-        }
-        if (method != PaymentMethod.MOCK && !paymentGateways.containsKey(method)) {
+        if (!paymentGateways.containsKey(method)) {
             throw new InvalidBookingException(ErrorCode.PAYMENT_FAILED,
                     "Cổng thanh toán " + method + " chưa được kích hoạt");
         }
@@ -222,7 +207,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 continue;
             }
             boolean sameRequest = ctx.seatIds().equals(seatIds) && ctx.paymentMethod() == method
-                    && (method == PaymentMethod.MOCK || ctx.paymentUrl() != null);
+                    && ctx.paymentUrl() != null;
             if (sameRequest) {
                 String qr = ctx.qrData() != null ? ctx.qrData()
                         : "PAY|" + method.name() + "|" + ctx.bookingId() + "|" + ctx.totalAmount();
@@ -236,39 +221,8 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         return null;
     }
 
-    @Override
-    public BookingResultResponse confirmPayment(String bookingId, String clientId) throws CinemaException {
-        return confirmPayment(bookingId, clientId, null);
-    }
-
-    @Override
-    public BookingResultResponse confirmPayment(String bookingId, String clientId, String userId)
-            throws CinemaException {
-        if (bookingId == null || bookingId.isBlank()) {
-            throw new InvalidBookingException("Mã đơn đặt vé không được để trống");
-        }
-        CompletedBookingCacheEntry cached = completedBookings.get(bookingId);
-        if (cached != null) {
-            ensureBookingOwner(cached.userId(), cached.clientId(), userId, clientId);
-            return cached.response();
-        }
-
-        PendingBookingContext context = findOrLoadPendingContext(bookingId);
-        if (context == null) {
-            throw new InvalidBookingException(ErrorCode.BOOKING_INVALID_STATE,
-                    "Không tìm thấy đơn chờ thanh toán '" + bookingId + "' hoặc đơn đã hết hạn");
-        }
-        ensureBookingOwner(context.userId(), context.clientId(), userId, clientId);
-        if (!mockPaymentEnabled || context.paymentMethod() != PaymentMethod.MOCK) {
-            throw new InvalidBookingException(ErrorCode.PAYMENT_FAILED,
-                    "Đơn thanh toán qua " + context.paymentMethod() + " phải được xác nhận qua cổng thanh toán");
-        }
-
-        return completeBookingInternal(bookingId, "MOCK-" + bookingId, "CONFIRMED_MOCK", false);
-    }
-
     /**
-     * Xử lý callback / IPN từ PaymentCallbackServer (VNPay, MoMo, hoặc Mock URL).
+     * Xử lý kết quả thanh toán từ payOS (webhook có chữ ký, hoặc kết quả Server tự hỏi định kỳ).
      */
     public void handlePaymentCallback(PaymentMethod method,
                                       PaymentGateway.PaymentCallbackResult callbackResult,
@@ -282,11 +236,6 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         if (!callbackResult.validSignature()) {
             log.warn("Từ chối callback chữ ký không hợp lệ: method={}, bookingId={}", method, bookingId);
             throw new CinemaException(ErrorCode.PAYMENT_FAILED, "Chữ ký xác thực callback không hợp lệ");
-        }
-
-        // NT-01: Nếu chế độ MOCK đã tắt, không cho callback MOCK chốt đơn
-        if (method == PaymentMethod.MOCK && !mockPaymentEnabled) {
-            throw new InvalidBookingException(ErrorCode.PAYMENT_FAILED, "Cổng thanh toán MOCK đang tắt");
         }
 
         // C-05: Nếu đã hoàn tất trước đó (ReturnURL/IPN đến cùng lúc) -> trả êm nếu success
@@ -356,7 +305,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     }
 
     /**
-     * Hàm chốt vé dùng chung cho cả thanh toán giả lập (MOCK) và webhook cổng thanh toán ngoài (VNPay/MoMo).
+     * Hàm chốt vé: gọi khi cổng thanh toán (payOS) xác nhận đã nhận đủ tiền.
      */
     public BookingResultResponse completeBookingInternal(String bookingId,
                                                          String transactionCode,
@@ -449,6 +398,16 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         PendingBookingContext pending = pendingBookings.get(bookingId);
         if (pending != null) {
             ensureBookingOwner(pending.userId(), pending.clientId(), userId, clientId);
+            // Khách bấm "Kiểm tra trạng thái" -> hỏi payOS ngay, không chờ đến chu kỳ tự hỏi kế tiếp
+            pollPayment(pending);
+            CompletedBookingCacheEntry justPaid = completedBookings.get(bookingId);
+            if (justPaid != null) {
+                return justPaid.response();
+            }
+            if (!pendingBookings.containsKey(bookingId)) {
+                return new BookingResultResponse(bookingId, BookingStatus.CANCELLED, List.of(),
+                        pending.totalAmount(), "Link thanh toán đã bị hủy hoặc hết hạn");
+            }
             return new BookingResultResponse(
                     bookingId,
                     BookingStatus.PENDING_PAYMENT,
@@ -505,9 +464,43 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
 
         pendingBookings.remove(bookingId);
         markBookingStatusQuietly(bookingId, BookingStatus.CANCELLED, "CLIENT_CANCELLED");
+        PaymentGateway gateway = paymentGateways.get(pending.paymentMethod());
+        if (gateway != null) {
+            gateway.cancelPayment(bookingId, "Khách hủy đơn trên ứng dụng");
+        }
         // Ghế được giữ dưới clientId của phiên ĐÃ TẠO đơn (có thể khác phiên đang hủy)
         ticketManager.releaseSeats(pending.showtimeId(), pending.seatIds(), pending.clientId());
         return true;
+    }
+
+    /**
+     * Hỏi cổng thanh toán trạng thái của MỌI đơn đang chờ. ServerApplication gọi hàm này định kỳ
+     * (mặc định 3 giây/lần) — đây là cách biết khách đã chuyển khoản mà KHÔNG cần webhook
+     * (webhook đòi Server có địa chỉ public trên Internet).
+     */
+    public void pollPendingPayments() {
+        for (PendingBookingContext ctx : List.copyOf(pendingBookings.values())) {
+            pollPayment(ctx);
+        }
+    }
+
+    /**
+     * Hỏi trạng thái 1 đơn. Đã trả đủ -> chốt vé và push BOOKING_COMPLETED về Client;
+     * link bị hủy/hết hạn -> hủy đơn, nhả ghế. Vẫn chờ -> không làm gì.
+     */
+    private void pollPayment(PendingBookingContext ctx) {
+        PaymentGateway gateway = paymentGateways.get(ctx.paymentMethod());
+        if (gateway == null) {
+            return;
+        }
+        try {
+            Optional<PaymentGateway.PaymentCallbackResult> result = gateway.queryPayment(ctx.bookingId());
+            if (result.isPresent()) {
+                handlePaymentCallback(ctx.paymentMethod(), result.get(), "POLL:" + result.get().message());
+            }
+        } catch (CinemaException e) {
+            log.warn("Hỏi trạng thái thanh toán đơn {} thất bại: {}", ctx.bookingId(), e.getMessage());
+        }
     }
 
     @Override

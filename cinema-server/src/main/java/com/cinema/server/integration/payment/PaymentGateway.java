@@ -5,9 +5,10 @@ import com.cinema.shared.exception.CinemaException;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * Hợp đồng chung cho các cổng thanh toán (Mock, VNPay Sandbox, MoMo Sandbox).
+ * Hợp đồng chung cho cổng thanh toán (hiện tại: payOS).
  */
 public interface PaymentGateway {
 
@@ -29,4 +30,16 @@ public interface PaymentGateway {
                                         String orderInfo, String clientIp) throws CinemaException;
 
     PaymentCallbackResult verifyCallback(Map<String, String> params);
+
+    /**
+     * Server chủ động hỏi cổng thanh toán trạng thái đơn.
+     * Rỗng = vẫn đang chờ; có giá trị = đã thanh toán (success) hoặc đã hủy/hết hạn.
+     */
+    default Optional<PaymentCallbackResult> queryPayment(String bookingId) throws CinemaException {
+        return Optional.empty();
+    }
+
+    /** Hủy link thanh toán khi khách hủy đơn (không ném lỗi). */
+    default void cancelPayment(String bookingId, String reason) {
+    }
 }

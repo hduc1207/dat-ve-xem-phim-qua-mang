@@ -160,13 +160,14 @@ class MediumSeverityFixesTest {
         ClientSessionRegistry registry = new ClientSessionRegistry();
         TicketManager ticketManager = new TicketManager(
                 new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300, 8);
-        BookingService bookingService = new BookingService(bookingRepo, ticketManager, registry);
+        BookingService bookingService = new BookingService(bookingRepo, ticketManager, registry,
+                Map.of(PaymentMethod.PAYOS, new FakePayOsGateway()), null);
         ticketManager.setLifecycleListener(bookingService);
 
         ticketManager.holdSeats("ST-01", List.of("A1"), "CLI-1");
         User customer = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
         PaymentInitResponse pay = bookingService.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("A1"), customer, PaymentMethod.MOCK), "CLI-1");
+                new ConfirmBookingRequest("ST-01", List.of("A1"), customer, PaymentMethod.PAYOS), "CLI-1");
         assertEquals(BookingStatus.PENDING_PAYMENT, bookingRepo.statuses.get(pay.getBookingId()));
 
         // Nhả ghế thủ công -> đơn PENDING_PAYMENT phải được cập nhật thành CANCELLED

@@ -3,7 +3,6 @@ package com.cinema.server;
 import com.cinema.server.config.AppConfig;
 import com.cinema.server.integration.payment.PaymentCallbackServer;
 import com.cinema.server.integration.payment.PaymentGateway;
-import com.cinema.server.integration.payment.VnPayGateway;
 import com.cinema.server.network.ClientSessionRegistry;
 import com.cinema.server.network.SocketServer;
 import com.cinema.server.repository.BookingRepository;
@@ -82,7 +81,9 @@ class HighSeverityFixesTest {
         AuthService authService = new AuthService(userRepo, new PasswordHasher());
         TicketManager ticketManager = new TicketManager(
                 new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300, 4);
-        BookingService bookingService = new BookingService(bookingRepo, ticketManager, registry);
+        FakePayOsGateway payOs = new FakePayOsGateway();
+        BookingService bookingService = new BookingService(bookingRepo, ticketManager, registry,
+                Map.of(PaymentMethod.PAYOS, payOs), null);
 
         try (SocketServer server = new SocketServer(
                 "127.0.0.1", 0, ticketManager, registry, bookingService, authService, true)) {
@@ -120,13 +121,16 @@ class HighSeverityFixesTest {
                 // C-01: Client cố tình gửi thông tin customer giả mạo khi đã đăng nhập -> Server bỏ qua và lấy phiên thật
                 User spoofed = new User("USR-FAKE", "Spoofed", "victim@example.com", "0999999999");
                 Message initRes = client1.request(MessageType.INIT_PAYMENT,
-                        new ConfirmBookingRequest("ST-01", List.of("A1", "A2", "A3"), spoofed, PaymentMethod.MOCK));
+                        new ConfirmBookingRequest("ST-01", List.of("A1", "A2", "A3"), spoofed, PaymentMethod.PAYOS));
                 assertTrue(initRes.isSuccess());
                 PaymentInitResponse payInit = initRes.getPayloadAs(PaymentInitResponse.class);
                 assertEquals("one@example.com", bookingRepo.lastRecordedCustomerEmail);
 
-                // Xác nhận thanh toán xong
-                assertTrue(client1.request(MessageType.CONFIRM_PAYMENT, payInit.getBookingId()).isSuccess());
+                // Khách chuyển khoản qua payOS -> chủ đơn bấm "Kiểm tra trạng thái" -> Server hỏi payOS và chốt vé
+                payOs.markPaid(payInit.getBookingId(), payInit.getTotalAmount());
+                Message paid = client1.request(MessageType.CHECK_PAYMENT_STATUS, payInit.getBookingId());
+                assertTrue(paid.isSuccess());
+                assertEquals(BookingStatus.PAID, paid.getPayloadAs(BookingResultResponse.class).getStatus());
 
                 // C-02: Client 2 biết mã đơn của Client 1 nhưng không thể xem vé
                 Message unauthorizedCheck = client2.request(MessageType.CHECK_PAYMENT_STATUS, payInit.getBookingId());
@@ -142,60 +146,37 @@ class HighSeverityFixesTest {
     }
 
     @Test
-    void c04_c05_c06_c07_shouldHandleVnPayIpnIdempotencyAmountCheckPaidExpiredAndRestartRecovery() throws Exception {
+    void c04_c05_c06_c07_shouldHandlePayOsWebhookIdempotencyAmountCheckPaidExpiredAndRestartRecovery() throws Exception {
         TestSeatRepo seatRepo = new TestSeatRepo();
         TestBookingRepo bookingRepo = new TestBookingRepo(seatRepo);
         ClientSessionRegistry registry = new ClientSessionRegistry();
         TicketManager ticketManager = new TicketManager(
                 new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300, 8);
 
-        PaymentGateway stubVnPay = new PaymentGateway() {
-            @Override
-            public PaymentMethod getSupportedMethod() {
-                return PaymentMethod.VNPAY;
-            }
-
-            @Override
-            public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String info, String ip) {
-                return new PaymentCreationResult("https://sandbox.vnpay/pay", "qr", bookingId);
-            }
-
-            @Override
-            public PaymentCallbackResult verifyCallback(Map<String, String> params) {
-                String amountRaw = params.get("vnp_Amount");
-                BigDecimal amount = amountRaw != null
-                        ? new BigDecimal(amountRaw).divide(BigDecimal.valueOf(100))
-                        : null;
-                boolean sigOk = "VALID".equals(params.get("vnp_SecureHash"));
-                boolean success = sigOk && "00".equals(params.get("vnp_ResponseCode"));
-                return new PaymentCallbackResult(sigOk, success, params.get("vnp_TxnRef"), "TXN-VNP", amount, "OK");
-            }
-        };
-
-        Map<PaymentMethod, PaymentGateway> gateways = Map.of(PaymentMethod.VNPAY, stubVnPay);
-        BookingService service1 = new BookingService(bookingRepo, ticketManager, registry, gateways, null, false);
+        Map<PaymentMethod, PaymentGateway> gateways = Map.of(PaymentMethod.PAYOS, new FakePayOsGateway());
+        BookingService service1 = new BookingService(bookingRepo, ticketManager, registry, gateways, null);
 
         User owner = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
 
         // --- C-06: Sai số tiền trong callback bị từ chối & hủy đơn ---
         ticketManager.holdSeats("ST-01", List.of("A1"), "CLI-1");
         PaymentInitResponse wrongAmtBooking = service1.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("A1"), owner, PaymentMethod.VNPAY), "CLI-1");
+                new ConfirmBookingRequest("ST-01", List.of("A1"), owner, PaymentMethod.PAYOS), "CLI-1");
         assertThrows(CinemaException.class, () -> service1.handlePaymentCallback(
-                PaymentMethod.VNPAY,
+                PaymentMethod.PAYOS,
                 new PaymentGateway.PaymentCallbackResult(true, true, wrongAmtBooking.getBookingId(),
                         "TX-BAD-AMT", BigDecimal.valueOf(1000), "OK"),
                 "raw"));
         assertEquals(SeatStatus.AVAILABLE, seatRepo.seats.get("A1").getStatus());
         assertEquals(BookingStatus.FAILED, bookingRepo.persisted.get(wrongAmtBooking.getBookingId()).status());
 
-        // --- C-07 + C-05 + C-04 VNPay IPN: Giả lập Server restart (service2 RAM trống) + 2 callback đua nhau ---
+        // --- C-07 + C-05 + C-04 payOS: Giả lập Server restart (service2 RAM trống) + 2 callback đua nhau ---
         ticketManager.holdSeats("ST-01", List.of("A2"), "CLI-2");
         PaymentInitResponse restartBooking = service1.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("A2"), owner, PaymentMethod.VNPAY), "CLI-2");
+                new ConfirmBookingRequest("ST-01", List.of("A2"), owner, PaymentMethod.PAYOS), "CLI-2");
 
         // Tạo service2 với pendingBookings hoàn toàn trống (mô phỏng Server vừa khởi động lại)
-        BookingService service2 = new BookingService(bookingRepo, ticketManager, registry, gateways, null, false);
+        BookingService service2 = new BookingService(bookingRepo, ticketManager, registry, gateways, null);
 
         // Bắn đồng thời 2 callback giống ReturnURL và IPN vào service2
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
@@ -203,7 +184,7 @@ class HighSeverityFixesTest {
             Callable<Boolean> cbTask = () -> {
                 barrier.await(5, TimeUnit.SECONDS);
                 service2.handlePaymentCallback(
-                        PaymentMethod.VNPAY,
+                        PaymentMethod.PAYOS,
                         new PaymentGateway.PaymentCallbackResult(true, true, restartBooking.getBookingId(),
                                 "TX-OK", BigDecimal.valueOf(90000), "OK"),
                         "raw");
@@ -217,61 +198,42 @@ class HighSeverityFixesTest {
         assertEquals(SeatStatus.BOOKED, seatRepo.seats.get("A2").getStatus());
         assertEquals(1, bookingRepo.confirmPaidCount.getOrDefault(restartBooking.getBookingId(), 0));
 
-        // --- C-04: VNPay IPN JSON response + PAID_EXPIRED khi ghế hết hạn ---
+        // --- C-04: Webhook payOS: sai chữ ký -> 400; đơn đã hoàn tất trước đó -> 200 (idempotent) ---
         try (PaymentCallbackServer callbackServer = new PaymentCallbackServer(
                 0, gateways, service2::handlePaymentCallback)) {
             callbackServer.start();
             int port = callbackServer.getActualPort();
             HttpClient http = HttpClient.newHttpClient();
+            String body = "{\"data\":{\"bookingId\":\"" + restartBooking.getBookingId()
+                    + "\",\"reference\":\"R1\"},\"signature\":\"%s\"}";
 
-            // IPN sai chữ ký -> RspCode 97
-            HttpResponse<String> badSigIpn = http.send(
-                    HttpRequest.newBuilder(URI.create("http://localhost:" + port
-                            + "/api/payment/vnpay-ipn?vnp_TxnRef=" + restartBooking.getBookingId()
-                            + "&vnp_ResponseCode=00&vnp_Amount=9000000&vnp_SecureHash=WRONG")).GET().build(),
+            HttpResponse<String> badSig = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port
+                            + "/api/payment/payos-webhook")).POST(HttpRequest.BodyPublishers.ofString(body.formatted("WRONG"))).build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            JsonObject badJson = JsonParser.parseString(badSigIpn.body()).getAsJsonObject();
-            assertEquals("97", badJson.get("RspCode").getAsString());
+            assertEquals(400, badSig.statusCode());
 
-            // IPN đơn đã hoàn tất trước đó -> RspCode 00 idempotent
-            HttpResponse<String> okIpn = http.send(
-                    HttpRequest.newBuilder(URI.create("http://localhost:" + port
-                            + "/api/payment/vnpay-ipn?vnp_TxnRef=" + restartBooking.getBookingId()
-                            + "&vnp_ResponseCode=00&vnp_Amount=9000000&vnp_SecureHash=VALID")).GET().build(),
+            HttpResponse<String> again = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port
+                            + "/api/payment/payos-webhook")).POST(HttpRequest.BodyPublishers.ofString(body.formatted("ok"))).build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            JsonObject okJson = JsonParser.parseString(okIpn.body()).getAsJsonObject();
-            assertEquals("00", okJson.get("RspCode").getAsString());
+            assertEquals(200, again.statusCode());
+            assertEquals(1, bookingRepo.confirmPaidCount.getOrDefault(restartBooking.getBookingId(), 0));
         }
 
         // C-04: Đơn đã hết hạn giữ ghế nhưng vẫn nhận tiền từ cổng ngoài -> ghi PAID_EXPIRED
         ticketManager.holdSeats("ST-01", List.of("A3"), "CLI-3");
         PaymentInitResponse expBooking = service2.initPayment(
-                new ConfirmBookingRequest("ST-01", List.of("A3"), owner, PaymentMethod.VNPAY), "CLI-3");
+                new ConfirmBookingRequest("ST-01", List.of("A3"), owner, PaymentMethod.PAYOS), "CLI-3");
         // Giả lập ghế A3 đã bị thu hồi do hết hạn trước khi callback tới
         seatRepo.seats.get("A3").setStatus(SeatStatus.AVAILABLE);
         seatRepo.seats.get("A3").setHeldByClientId(null);
 
         assertThrows(SeatHoldExpiredException.class, () -> service2.handlePaymentCallback(
-                PaymentMethod.VNPAY,
+                PaymentMethod.PAYOS,
                 new PaymentGateway.PaymentCallbackResult(true, true, expBooking.getBookingId(),
                         "TX-LATE", BigDecimal.valueOf(90000), "OK"),
                 "raw"));
         assertEquals(BookingStatus.PAID_EXPIRED, bookingRepo.persisted.get(expBooking.getBookingId()).status());
 
-        // Kiểm tra VnPayGateway tạo URL có vnp_ExpireDate đồng bộ (không vượt quá holdDurationSeconds)
-        AppConfig cfg = new AppConfig() {
-            @Override
-            public String getVnPayTmnCode() {
-                return "DEMO";
-            }
-
-            @Override
-            public String getVnPayHashSecret() {
-                return "SECRET_1234567890";
-            }
-        };
-        VnPayGateway vnPayReal = new VnPayGateway(cfg);
-        assertNotNull(vnPayReal.createPayment("BK-DEMO", BigDecimal.valueOf(90000), "Test", "127.0.0.1").paymentUrl());
     }
 
     private static final class SimpleTcpClient implements AutoCloseable {

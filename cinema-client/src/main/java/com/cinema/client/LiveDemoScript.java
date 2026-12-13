@@ -162,7 +162,7 @@ public class LiveDemoScript {
                 // Mục 8 (tạo đơn chờ) & Mục 9 (kiểm tra PENDING_PAYMENT + Hủy đơn)
                 client1.holdSeats(chosenShowtimeId, List.of(seatC));
                 PaymentInitResponse pendingOrder = client1.initPayment(
-                        chosenShowtimeId, List.of(seatC), u1, PaymentMethod.MOCK);
+                        chosenShowtimeId, List.of(seatC), u1, PaymentMethod.PAYOS);
                 BookingResultResponse pendingStatus = client1.checkPaymentStatus(pendingOrder.getBookingId());
                 assertCondition(pendingStatus.getStatus() == BookingStatus.PENDING_PAYMENT,
                         "Trạng thái đơn mới tạo phải là PENDING_PAYMENT");
@@ -175,20 +175,15 @@ public class LiveDemoScript {
                 System.out.println("[9/10 PASS] CHECK_PAYMENT_STATUS + CANCEL_BOOKING (" + pendingOrder.getBookingId()
                         + " -> CANCELLED, ghế " + seatC + " tự nhả)");
 
-                // Mục 8 (thanh toán chốt vé thật cho seatA) & kiểm tra PAID qua Mục 9
+                // Mục 8: tạo link payOS cho seatA. payOS dùng TIỀN THẬT và không có môi trường thử,
+                // nên kịch bản tự động chỉ kiểm tra tạo link + mã VietQR rồi hủy, không tự thanh toán.
                 PaymentInitResponse payOrder = client1.initPayment(
-                        chosenShowtimeId, List.of(seatA), u1, PaymentMethod.MOCK);
-                BookingResultResponse paidResult = client1.confirmMockPayment(payOrder.getBookingId());
-                assertCondition(paidResult.getStatus() == BookingStatus.PAID && paidResult.getTickets().size() == 1,
-                        "CONFIRM_PAYMENT thất bại hoặc không sinh vé");
-                Ticket issuedTicket = paidResult.getTickets().get(0);
-                SeatUpdateEvent pushBooked = awaitPushForSeat(client2PushQueue, chosenShowtimeId, seatA, SeatStatus.BOOKED);
-                assertCondition(pushBooked != null, "Client 2 không nhận được push BOOKED sau thanh toán");
-
-                BookingResultResponse verifiedPaid = client1.checkPaymentStatus(payOrder.getBookingId());
-                assertCondition(verifiedPaid.getStatus() == BookingStatus.PAID, "Kiểm tra lại đơn đã thanh toán thất bại");
-                System.out.printf("[8/10 PASS] Thanh toán MOCK thành công đơn %s | Vé=%s | QR=%s%n",
-                        payOrder.getBookingId(), issuedTicket.getTicketCode(), issuedTicket.getQrContent());
+                        chosenShowtimeId, List.of(seatA), u1, PaymentMethod.PAYOS);
+                assertCondition(payOrder.getPaymentUrl() != null && payOrder.getQrData() != null,
+                        "INIT_PAYMENT payOS không trả về link / mã VietQR");
+                assertCondition(client1.cancelBooking(payOrder.getBookingId()), "Không hủy được đơn payOS thử nghiệm");
+                System.out.printf("[8/10 PASS] Tạo link payOS cho đơn %s | URL=%s (đã hủy, không thanh toán thật)%n",
+                        payOrder.getBookingId(), payOrder.getPaymentUrl());
 
                 // Mục 10: PING -> PONG
                 assertCondition(client1.ping(), "PING thất bại");

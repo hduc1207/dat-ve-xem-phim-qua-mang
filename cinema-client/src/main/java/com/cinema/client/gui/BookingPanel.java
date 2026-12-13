@@ -502,7 +502,9 @@ public class BookingPanel extends JPanel {
             Seat before = seats.put(id, updated);
             boolean wasMine = before != null && controller.isMyHeldSeat(before);
             boolean mine = controller.isMyHeldSeat(updated);
-            if (!isAvailable(updated) && selectedSeatIds.remove(id)) {
+            // Gói push của CHÍNH lệnh giữ ghế của mình có thể đến trước phản hồi HOLD_SEATS:
+            // ghế đang chọn chuyển sang "mình giữ" là bình thường, chỉ báo "bị lấy mất" khi người khác giữ/mua.
+            if (!isAvailable(updated) && selectedSeatIds.remove(id) && !mine) {
                 lostSelection.add(id);
             }
             if (!mine && !wasMine) {   // thay đổi do người khác gây ra

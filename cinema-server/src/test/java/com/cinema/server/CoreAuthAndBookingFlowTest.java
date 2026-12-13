@@ -63,11 +63,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Kiểm thử trọn vẹn luồng Core Backend & Protocol:
- * WELCOME -> REGISTER -> LOGIN -> GET_SEATS -> HOLD_SEATS -> INIT_PAYMENT -> CONFIRM_PAYMENT -> Server Push.
+ * WELCOME -> REGISTER -> LOGIN -> GET_SEATS -> HOLD_SEATS -> INIT_PAYMENT (payOS) -> khách chuyển khoản
+ * -> CHECK_PAYMENT_STATUS (Server hỏi payOS, chốt vé) -> Server Push.
  */
 class CoreAuthAndBookingFlowTest {
 
     private SocketServer server;
+    private final FakePayOsGateway payOs = new FakePayOsGateway();
+    private BookingService bookingService;
 
     @AfterEach
     void tearDown() {
@@ -86,7 +89,8 @@ class CoreAuthAndBookingFlowTest {
         ClientSessionRegistry registry = new ClientSessionRegistry();
         AuthService authService = new AuthService(userRepo, new PasswordHasher());
         TicketManager ticketManager = new TicketManager(movieRepo, showtimeRepo, seatRepo, registry, 300);
-        BookingService bookingService = new BookingService(bookingRepo, ticketManager, registry);
+        bookingService = new BookingService(bookingRepo, ticketManager, registry,
+                Map.of(PaymentMethod.PAYOS, payOs), null);
         ticketManager.setLifecycleListener(bookingService);
 
         server = new SocketServer("127.0.0.1", 0, ticketManager, registry, bookingService, authService);
@@ -150,15 +154,17 @@ class CoreAuthAndBookingFlowTest {
                     .allMatch(s -> s.getStatus() == SeatStatus.HOLDING
                             && welcome1.getClientId().equals(s.getHeldByClientId())));
 
-            // 6. Client 1 khởi tạo thanh toán (customer=null -> tự lấy authenticatedUser) & xác nhận chốt vé
+            // 6. Client 1 tạo đơn thanh toán payOS (customer=null -> tự lấy authenticatedUser)
             Message initPayMsg = client1.request(MessageType.INIT_PAYMENT,
-                    new ConfirmBookingRequest("ST-01", List.of("B1", "B2"), null, PaymentMethod.MOCK));
+                    new ConfirmBookingRequest("ST-01", List.of("B1", "B2"), null, PaymentMethod.PAYOS));
             assertTrue(initPayMsg.isSuccess());
             PaymentInitResponse initPay = initPayMsg.getPayloadAs(PaymentInitResponse.class);
             assertTrue(initPay.getBookingId().startsWith("BK-"));
             assertEquals(BigDecimal.valueOf(180000), initPay.getTotalAmount());
 
-            Message confirmMsg = client1.request(MessageType.CONFIRM_PAYMENT, initPay.getBookingId());
+            // Khách quét VietQR và chuyển khoản -> bấm "Kiểm tra trạng thái": Server hỏi payOS và chốt vé
+            payOs.markPaid(initPay.getBookingId(), initPay.getTotalAmount());
+            Message confirmMsg = client1.request(MessageType.CHECK_PAYMENT_STATUS, initPay.getBookingId());
             assertTrue(confirmMsg.isSuccess());
             BookingResultResponse bookingResult = confirmMsg.getPayloadAs(BookingResultResponse.class);
             assertEquals(BookingStatus.PAID, bookingResult.getStatus());
@@ -179,7 +185,7 @@ class CoreAuthAndBookingFlowTest {
                     new HoldSeatRequest("ST-01", List.of("B3"))).isSuccess());
             User guest = new User(null, "Guest User", "guest@example.com", "0912345678");
             PaymentInitResponse guestPay = client2.request(MessageType.INIT_PAYMENT,
-                    new ConfirmBookingRequest("ST-01", List.of("B3"), guest, PaymentMethod.MOCK))
+                    new ConfirmBookingRequest("ST-01", List.of("B3"), guest, PaymentMethod.PAYOS))
                     .getPayloadAs(PaymentInitResponse.class);
 
             Message cancelMsg = client2.request(MessageType.CANCEL_BOOKING, guestPay.getBookingId());
@@ -215,17 +221,17 @@ class CoreAuthAndBookingFlowTest {
             assertTrue(c1.request(MessageType.HOLD_SEATS,
                     new HoldSeatRequest("ST-01", List.of("B4", "B5"))).isSuccess());
             PaymentInitResponse first = c1.request(MessageType.INIT_PAYMENT,
-                    new ConfirmBookingRequest("ST-01", List.of("B4", "B5"), null, PaymentMethod.MOCK))
+                    new ConfirmBookingRequest("ST-01", List.of("B4", "B5"), null, PaymentMethod.PAYOS))
                     .getPayloadAs(PaymentInitResponse.class);
             PaymentInitResponse again = c1.request(MessageType.INIT_PAYMENT,
-                    new ConfirmBookingRequest("ST-01", List.of("B5", "B4"), null, PaymentMethod.MOCK))
+                    new ConfirmBookingRequest("ST-01", List.of("B5", "B4"), null, PaymentMethod.PAYOS))
                     .getPayloadAs(PaymentInitResponse.class);
             assertEquals(first.getBookingId(), again.getBookingId(), "Không được tạo đơn trùng");
             assertEquals(first.getHoldExpiresAt(), again.getHoldExpiresAt(), "Không được gia hạn giữ ghế lần 2");
 
             // Tạo đơn khác chỉ chứa 1 phần ghế của đơn đang chờ -> bị từ chối
             Message partial = c1.request(MessageType.INIT_PAYMENT,
-                    new ConfirmBookingRequest("ST-01", List.of("B4"), null, PaymentMethod.MOCK));
+                    new ConfirmBookingRequest("ST-01", List.of("B4"), null, PaymentMethod.PAYOS));
             assertFalse(partial.isSuccess());
             assertEquals(ErrorCode.BOOKING_INVALID_STATE, partial.getErrorCode());
 
@@ -243,7 +249,7 @@ class CoreAuthAndBookingFlowTest {
             assertTrue(c1.request(MessageType.HOLD_SEATS,
                     new HoldSeatRequest("ST-01", List.of("B6"))).isSuccess());
             PaymentInitResponse leaked = c1.request(MessageType.INIT_PAYMENT,
-                    new ConfirmBookingRequest("ST-01", List.of("B6"), null, PaymentMethod.MOCK))
+                    new ConfirmBookingRequest("ST-01", List.of("B6"), null, PaymentMethod.PAYOS))
                     .getPayloadAs(PaymentInitResponse.class);
             assertTrue(c1.request(MessageType.LOGOUT, null).isSuccess());
 
@@ -263,6 +269,56 @@ class CoreAuthAndBookingFlowTest {
         }
     }
 
+    /**
+     * Server tự hỏi payOS định kỳ (pollPendingPayments):
+     *  - Khách đã chuyển khoản -> Server chốt vé và PUSH BOOKING_COMPLETED về đúng Client (không cần Client hỏi).
+     *  - Khách hủy trên trang payOS -> đơn bị hủy, ghế được nhả cho người khác.
+     *  - Khách hủy đơn trên ứng dụng -> link payOS cũng bị hủy.
+     */
+    @Test
+    void shouldPollPayOsAndPushTicketsOrReleaseSeats() throws Exception {
+        int port = startFullCoreServer();
+
+        try (PushAwareTcpClient c1 = new PushAwareTcpClient("127.0.0.1", port);
+             PushAwareTcpClient c2 = new PushAwareTcpClient("127.0.0.1", port)) {
+            c1.awaitWelcome();
+            c2.awaitWelcome();
+            assertTrue(c1.request(MessageType.REGISTER,
+                    new RegisterRequest("Payer", "payer@example.com", "0901000009", "secret123")).isSuccess());
+
+            // Đã chuyển khoản -> lượt hỏi định kỳ chốt vé và đẩy vé về Client 1
+            assertTrue(c1.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("B1"))).isSuccess());
+            PaymentInitResponse paidOrder = c1.request(MessageType.INIT_PAYMENT,
+                    new ConfirmBookingRequest("ST-01", List.of("B1"), null, PaymentMethod.PAYOS))
+                    .getPayloadAs(PaymentInitResponse.class);
+            assertTrue(paidOrder.getQrData().startsWith("VIETQR-FAKE"));
+            bookingService.pollPendingPayments();             // chưa trả tiền -> không có gì xảy ra
+            payOs.markPaid(paidOrder.getBookingId(), paidOrder.getTotalAmount());
+            bookingService.pollPendingPayments();
+            BookingResultResponse pushed = c1.awaitBookingPush();
+            assertEquals(paidOrder.getBookingId(), pushed.getBookingId());
+            assertEquals(BookingStatus.PAID, pushed.getStatus());
+            assertEquals(1, pushed.getTickets().size());
+
+            // Khách hủy trên trang payOS -> ghế B2 được nhả, người khác giữ được
+            assertTrue(c1.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("B2"))).isSuccess());
+            PaymentInitResponse cancelledOrder = c1.request(MessageType.INIT_PAYMENT,
+                    new ConfirmBookingRequest("ST-01", List.of("B2"), null, PaymentMethod.PAYOS))
+                    .getPayloadAs(PaymentInitResponse.class);
+            payOs.markCancelled(cancelledOrder.getBookingId());
+            bookingService.pollPendingPayments();
+            assertTrue(c2.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("B2"))).isSuccess());
+
+            // Hủy đơn trên ứng dụng -> link payOS cũng bị hủy
+            assertTrue(c1.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("B3"))).isSuccess());
+            PaymentInitResponse appCancel = c1.request(MessageType.INIT_PAYMENT,
+                    new ConfirmBookingRequest("ST-01", List.of("B3"), null, PaymentMethod.PAYOS))
+                    .getPayloadAs(PaymentInitResponse.class);
+            assertTrue(c1.request(MessageType.CANCEL_BOOKING, appCancel.getBookingId()).getPayloadAs(Boolean.class));
+            assertTrue(payOs.cancelledLinks.containsKey(appCancel.getBookingId()));
+        }
+    }
+
     // =========================================================================
     // Helper TCP Client có luồng đọc Push & In-memory Test Repositories
     // =========================================================================
@@ -273,6 +329,7 @@ class CoreAuthAndBookingFlowTest {
         private final ObjectInputStream ois;
         private final BlockingQueue<WelcomeEvent> welcomes = new LinkedBlockingQueue<>();
         private final BlockingQueue<SeatUpdateEvent> seatPushes = new LinkedBlockingQueue<>();
+        private final BlockingQueue<BookingResultResponse> bookingPushes = new LinkedBlockingQueue<>();
         private final Map<String, BlockingQueue<Message>> pendingResponses = new ConcurrentHashMap<>();
         private final Thread readerThread;
         private volatile boolean open = true;
@@ -295,6 +352,8 @@ class CoreAuthAndBookingFlowTest {
                         welcomes.offer(msg.getPayloadAs(WelcomeEvent.class));
                     } else if (msg.getType() == MessageType.SEAT_UPDATED) {
                         seatPushes.offer(msg.getPayloadAs(SeatUpdateEvent.class));
+                    } else if (msg.getType() == MessageType.BOOKING_COMPLETED) {
+                        bookingPushes.offer(msg.getPayloadAs(BookingResultResponse.class));
                     } else if (msg.getRequestId() != null) {
                         BlockingQueue<Message> q = pendingResponses.get(msg.getRequestId());
                         if (q != null) {
@@ -316,6 +375,12 @@ class CoreAuthAndBookingFlowTest {
             SeatUpdateEvent e = seatPushes.poll(5, TimeUnit.SECONDS);
             assertNotNull(e, "Phải nhận được gói push SEAT_UPDATED");
             return e;
+        }
+
+        BookingResultResponse awaitBookingPush() throws InterruptedException {
+            BookingResultResponse r = bookingPushes.poll(5, TimeUnit.SECONDS);
+            assertNotNull(r, "Phải nhận được gói push BOOKING_COMPLETED");
+            return r;
         }
 
         Message request(MessageType type, Object payload) throws Exception {
