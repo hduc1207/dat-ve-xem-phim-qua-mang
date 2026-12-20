@@ -55,12 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử xác minh cụm lỗi mức Cao còn lại trong diem_yeu.md:
- * - Mục 2.2: Mã hóa đường truyền bằng TLS (SSLServerSocket / SSLSocket).
- * - Mục 2.3: Session Token, giữ ghế khi đứt kết nối tạm thời (Grace Period) và
- * RESUME_SESSION.
- */
+/** Kiểm thử xác minh cụm lỗi mức Cao còn lại trong diem_yeu.md: - Mục 2.2: Mã hóa đường truyền bằng TLS (SSLServerSocket / SSLSocket). */
 class TlsAndSessionReconnectTest {
 
     private static final String TLS_PASS = "cinema-dev-tls-2026";
@@ -87,8 +82,7 @@ class TlsAndSessionReconnectTest {
             assertTrue(server.isTlsEnabled());
             int port = server.getActualPort();
 
-            // 1. Kết nối bằng SSLSocket tin cậy truststore -> handshake TLSv1.3 / TLSv1.2
-            // thành công
+            // 1. Kết nối bằng SSLSocket tin cậy truststore -> handshake TLSv1.3 / TLSv1.2 thành công
             SSLContext sslCtx = TlsContextFactory.createClientSslContext(clientTls);
             try (SSLSocket sslSocket = (SSLSocket) sslCtx.getSocketFactory().createSocket("127.0.0.1", port)) {
                 TlsContextFactory.configureClientSocket(sslSocket, true);
@@ -151,8 +145,7 @@ class TlsAndSessionReconnectTest {
             String originalClientId;
             String sessionToken;
 
-            // Kết nối 1: đăng nhập, xem suất chiếu, giữ ghế A1 rồi cắt kết nối đột ngột
-            // (không gửi DISCONNECT)
+            // Kết nối 1: đăng nhập, xem suất chiếu, giữ ghế A1 rồi cắt kết nối đột ngột (không gửi DISCONNECT)
             Socket s1 = new Socket("127.0.0.1", port);
             ObjectOutputStream oos1 = new ObjectOutputStream(s1.getOutputStream());
             oos1.flush();
@@ -369,8 +362,6 @@ class TlsAndSessionReconnectTest {
             }
         }
     }
-
-    // --- In-memory test repositories ---
 
     private static final class InMemoryUserRepo extends UserRepository {
         private final Map<String, UserRecord> byEmail = new ConcurrentHashMap<>();

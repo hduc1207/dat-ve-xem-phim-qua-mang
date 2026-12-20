@@ -11,10 +11,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
 
-/**
- * Dịch vụ lắng nghe gói tin UDP Broadcast từ các Client trong cùng mạng LAN
- * và phản hồi địa chỉ/cổng TCP + trạng thái TLS của Cinema Server (mục 3.5).
- */
+/** Dịch vụ lắng nghe gói tin UDP Broadcast từ các Client trong cùng mạng LAN và phản hồi địa chỉ/cổng TCP + trạng thái TLS của Cinema Server (mục 3.5). */
 public class UdpDiscoveryServer implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(UdpDiscoveryServer.class);

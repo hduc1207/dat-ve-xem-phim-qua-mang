@@ -9,9 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Sự kiện Server chủ động broadcast xuống các Client khi trạng thái ghế thay đổi.
- */
+/** Sự kiện Server chủ động broadcast xuống các Client khi trạng thái ghế thay đổi. */
 public class SeatUpdateEvent implements Serializable {
 
     @Serial

@@ -82,7 +82,7 @@ CREATE TABLE dbo.Bookings (
     SeatIds        VARCHAR(500)   NULL,
     HeldByClientId VARCHAR(100)   NULL,
     TotalAmount    DECIMAL(18, 2) NOT NULL CHECK (TotalAmount >= 0),
-    PaymentMethod  VARCHAR(20)    NOT NULL CHECK (PaymentMethod IN ('VNPAY', 'MOMO', 'MOCK')),
+    PaymentMethod  VARCHAR(20)    NOT NULL CHECK (PaymentMethod IN ('PAYOS', 'VNPAY', 'MOMO', 'MOCK')),
     Status         VARCHAR(20)    NOT NULL DEFAULT 'PENDING_PAYMENT'
                    CHECK (Status IN ('PENDING_PAYMENT', 'PAID', 'PAID_EXPIRED', 'CANCELLED', 'EXPIRED', 'FAILED')),
     CreatedAt      DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME(),
@@ -114,7 +114,7 @@ GO
 CREATE TABLE dbo.Payments (
     PaymentId       INT            IDENTITY(1,1) PRIMARY KEY,
     BookingId       VARCHAR(50)    NOT NULL,
-    PaymentMethod   VARCHAR(20)    NOT NULL CHECK (PaymentMethod IN ('VNPAY', 'MOMO', 'MOCK')),
+    PaymentMethod   VARCHAR(20)    NOT NULL CHECK (PaymentMethod IN ('PAYOS', 'VNPAY', 'MOMO', 'MOCK')),
     TransactionCode VARCHAR(100)   NULL,
     Amount          DECIMAL(18, 2) NOT NULL CHECK (Amount >= 0),
     Status          VARCHAR(20)    NOT NULL CHECK (Status IN ('PENDING', 'SUCCESS', 'FAILED')),
@@ -208,7 +208,7 @@ DEALLOCATE st_cursor;
 GO
 
 -- Kiểm tra nhanh số lượng dữ liệu sau khi khởi tạo
-SELECT 'Movies' AS TableName, COUNT(*) AS RowCount FROM dbo.Movies
+SELECT 'Movies' AS TableName, COUNT(*) AS [RowCount] FROM dbo.Movies
 UNION ALL SELECT 'CinemaRooms', COUNT(*) FROM dbo.CinemaRooms
 UNION ALL SELECT 'Showtimes', COUNT(*) FROM dbo.Showtimes
 UNION ALL SELECT 'ShowtimeSeats', COUNT(*) FROM dbo.ShowtimeSeats;

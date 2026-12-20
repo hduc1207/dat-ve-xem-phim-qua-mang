@@ -3,10 +3,7 @@ package com.cinema.shared.protocol;
 import java.io.ObjectInputFilter;
 import java.util.Set;
 
-/**
- * Bộ lọc giải tuần tự hóa (ObjectInputFilter) chống tấn công Java Deserialization
- * bằng cách chỉ cho phép các lớp trong com.cinema.shared.* và kiểu dữ liệu an toàn tối thiểu của JDK.
- */
+/** Bộ lọc giải tuần tự hóa (ObjectInputFilter) chống tấn công Java Deserialization bằng cách chỉ cho phép các lớp trong com.cinema.shared.* và kiểu dữ liệu an toàn tối thiểu của JDK. */
 public final class SerializationFilter {
 
     private static final int MAX_DEPTH = 20;
@@ -48,8 +45,7 @@ public final class SerializationFilter {
 
     public static ObjectInputFilter createProtocolFilter() {
         return filterInfo -> {
-            // Không giới hạn streamBytes và references vì cả hai đều tích lũy suốt vòng đời kết nối
-            // (không reset khi oos.reset()). Giữ depth và arrayLength để chống đệ quy sâu và mảng khổng lồ.
+            // Không giới hạn streamBytes và references vì cả hai đều tích lũy suốt vòng đời kết nối (không reset khi oos.reset()).
             if (filterInfo.depth() > MAX_DEPTH || filterInfo.arrayLength() > MAX_ARRAY_LENGTH) {
                 return ObjectInputFilter.Status.REJECTED;
             }

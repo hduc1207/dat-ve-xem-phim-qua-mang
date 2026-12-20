@@ -46,9 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử xác minh toàn bộ 6 lỗi mức Trung bình (TB-01 đến TB-06) đã được khắc phục.
- */
+/** Kiểm thử xác minh toàn bộ 6 lỗi mức Trung bình (TB-01 đến TB-06) đã được khắc phục. */
 class MediumSeverityFixesTest {
 
     @Test

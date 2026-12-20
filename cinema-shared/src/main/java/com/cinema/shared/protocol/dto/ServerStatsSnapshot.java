@@ -5,9 +5,7 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/**
- * Ảnh chụp thống kê hệ thống theo thời gian thực phục vụ Server Dashboard.
- */
+/** Ảnh chụp thống kê hệ thống theo thời gian thực phục vụ Server Dashboard. */
 public class ServerStatsSnapshot implements Serializable {
 
     @Serial

@@ -6,9 +6,7 @@ import java.io.Serial;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Ngoại lệ gốc cho toàn bộ hệ thống đặt vé, gắn kèm ErrorCode chuẩn hóa.
- */
+/** Ngoại lệ gốc cho toàn bộ hệ thống đặt vé, gắn kèm ErrorCode chuẩn hóa. */
 public class CinemaException extends Exception {
 
     @Serial

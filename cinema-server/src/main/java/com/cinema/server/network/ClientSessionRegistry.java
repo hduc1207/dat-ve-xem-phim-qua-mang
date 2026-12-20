@@ -1,5 +1,6 @@
 package com.cinema.server.network;
 
+import com.cinema.server.monitor.ClientActivityMonitor;
 import com.cinema.shared.enums.ErrorCode;
 import com.cinema.shared.enums.MessageType;
 import com.cinema.shared.exception.AuthException;
@@ -22,11 +23,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/**
- * Quản lý danh sách các Client đang kết nối trực tuyến, hỗ trợ Server Push (Broadcast),
- * cấp Session Token khi đăng nhập và giữ phiên làm việc trong khoảng Grace Period để Client
- * có thể tự động kết nối lại khi mạng chập chờn (mục 2.3).
- */
+/** Quản lý danh sách các Client đang kết nối trực tuyến, hỗ trợ Server Push (Broadcast), cấp Session Token khi đăng nhập và giữ phiên làm việc trong khoảng Grace Period để Client có thể tự động kết nối lại khi mạng chập chờn (mục 2.3). */
 public class ClientSessionRegistry implements AutoCloseable {
 
     private static final int MAX_BUFFERED_PUSHES_PER_DETACHED_SESSION = 16;
@@ -85,6 +82,15 @@ public class ClientSessionRegistry implements AutoCloseable {
     private final ConcurrentHashMap<String, SessionRecord> recordsByToken = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, SessionRecord> recordsByClientId = new ConcurrentHashMap<>();
     private final List<SessionListener> listeners = new CopyOnWriteArrayList<>();
+    private final ClientActivityMonitor activityMonitor = new ClientActivityMonitor();
+
+    {
+        listeners.add(activityMonitor);
+    }
+
+    public ClientActivityMonitor getActivityMonitor() {
+        return activityMonitor;
+    }
     private final Object sessionStateLock = new Object();
     private final ScheduledExecutorService graceScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "session-reconnect-grace");
@@ -111,9 +117,7 @@ public class ClientSessionRegistry implements AutoCloseable {
         }
     }
 
-    /**
-     * Cấp Session Token ngẫu nhiên an toàn khi Client đăng ký hoặc đăng nhập thành công.
-     */
+    /** Cấp Session Token ngẫu nhiên an toàn khi Client đăng ký hoặc đăng nhập thành công. */
     public String issueSessionToken(ClientHandler handler, User user) {
         if (handler == null || user == null) {
             return null;
@@ -141,9 +145,7 @@ public class ClientSessionRegistry implements AutoCloseable {
         return token;
     }
 
-    /**
-     * Hủy Session Token ngay lập tức (khi người dùng chủ động LOGOUT).
-     */
+    /** Hủy Session Token ngay lập tức (khi người dùng chủ động LOGOUT). */
     public void invalidateSession(String clientId) {
         if (clientId == null) {
             return;
@@ -185,13 +187,7 @@ public class ClientSessionRegistry implements AutoCloseable {
         }
     }
 
-    /**
-     * Xử lý khi kết nối TCP của ClientHandler kết thúc.
-     * - Nếu đóng có chủ đích (DISCONNECT) hoặc chưa có phiên đăng nhập (chưa có token) hoặc gracePeriod <= 0:
-     *   hủy phiên ngay lập tức và trả về false để giải phóng ghế.
-     * - Nếu đứt kết nối bất thường khi đã có Session Token:
-     *   chuyển phiên sang trạng thái chờ khôi phục trong gracePeriodMillis và trả về true.
-     */
+    /** Xử lý khi kết nối TCP của ClientHandler kết thúc. */
     public boolean detachOrUnregister(ClientHandler handler,
                                         boolean gracefulDisconnect,
                                         long gracePeriodMillis,
@@ -280,9 +276,7 @@ public class ClientSessionRegistry implements AutoCloseable {
         }
     }
 
-    /**
-     * Gắn kết nối Socket mới vào phiên làm việc cũ dựa trên Session Token hợp lệ.
-     */
+    /** Gắn kết nối Socket mới vào phiên làm việc cũ dựa trên Session Token hợp lệ. */
     public ResumeResult resumeSession(String sessionToken, ClientHandler newHandler, String requestedShowtimeId)
             throws AuthException {
         if (sessionToken == null || sessionToken.isBlank() || newHandler == null) {
@@ -443,9 +437,7 @@ public class ClientSessionRegistry implements AutoCloseable {
         return Map.copyOf(viewingShowtimeByClient);
     }
 
-    /**
-     * Đẩy sự kiện cập nhật ghế tới tất cả các Client đang xem suất chiếu đó.
-     */
+    /** Đẩy sự kiện cập nhật ghế tới tất cả các Client đang xem suất chiếu đó. */
     public void broadcastSeatUpdate(String showtimeId, List<Seat> updatedSeats) {
         if (showtimeId == null || updatedSeats == null || updatedSeats.isEmpty()) {
             return;
@@ -469,10 +461,7 @@ public class ClientSessionRegistry implements AutoCloseable {
         }
     }
 
-    /**
-     * Gửi gói tin Push riêng cho một Client cụ thể (ví dụ BOOKING_COMPLETED từ IPN thanh toán).
-     * Nếu Client đang tạm mất kết nối trong Grace Period, gói tin sẽ được đệm lại để giao ngay khi kết nối lại.
-     */
+    /** Gửi gói tin Push riêng cho một Client cụ thể (ví dụ BOOKING_COMPLETED từ IPN thanh toán). */
     public boolean sendToClient(String clientId, Message message) {
         if (clientId == null || message == null) {
             return false;

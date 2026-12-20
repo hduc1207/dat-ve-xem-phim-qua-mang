@@ -3,13 +3,7 @@ package com.cinema.shared.protocol;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
-/**
- * Định nghĩa khuôn dạng gói tin UDP tìm Server trong mạng LAN (mục 3.5):
- * <ul>
- *     <li>Request (Client broadcast): {@code CINEMA_DISCOVER_V1|<nonce>}</li>
- *     <li>Response (Server unicast): {@code CINEMA_SERVER_V1|<nonce>|<tcpPort>|<tlsEnabled>|<serverName>}</li>
- * </ul>
- */
+/** Định nghĩa khuôn dạng gói tin UDP tìm Server trong mạng LAN (mục 3.5): Request (Client broadcast): {@code CINEMA_DISCOVER_V1|<nonce>} Response (Server unicast): {@code CINEMA_SERVER_V1|<nonce>|<tcpPort>|<tlsEnabled>|<serverName>} */
 public final class DiscoveryProtocol {
 
     public static final int DEFAULT_DISCOVERY_PORT = 8889;

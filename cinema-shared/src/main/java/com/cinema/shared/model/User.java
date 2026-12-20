@@ -5,9 +5,7 @@ import java.io.Serializable;
 import java.util.Locale;
 import java.util.Objects;
 
-/**
- * Thông tin khách hàng đặt vé.
- */
+/** Thông tin khách hàng đặt vé. */
 public class User implements Serializable {
 
     @Serial
@@ -34,9 +32,7 @@ public class User implements Serializable {
         this.role = role != null ? role : "CUSTOMER";
     }
 
-    /**
-     * Chuẩn hóa địa chỉ email thống nhất (trim + chữ thường) cho toàn bộ hệ thống (T-01).
-     */
+    /** Chuẩn hóa địa chỉ email thống nhất (trim + chữ thường) cho toàn bộ hệ thống (T-01). */
     public static String normalizeEmail(String email) {
         return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }

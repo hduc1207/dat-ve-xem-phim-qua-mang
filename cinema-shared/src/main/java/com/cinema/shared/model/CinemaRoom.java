@@ -4,9 +4,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.Objects;
 
-/**
- * Thông tin phòng chiếu phim.
- */
+/** Thông tin phòng chiếu phim. */
 public class CinemaRoom implements Serializable {
 
     @Serial

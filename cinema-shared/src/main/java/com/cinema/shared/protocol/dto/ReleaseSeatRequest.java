@@ -6,9 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Yêu cầu trả lại các ghế đang tạm giữ (khi khách bỏ chọn hoặc hủy thanh toán).
- */
+/** Yêu cầu trả lại các ghế đang tạm giữ (khi khách bỏ chọn hoặc hủy thanh toán). */
 public class ReleaseSeatRequest implements Serializable {
 
     @Serial

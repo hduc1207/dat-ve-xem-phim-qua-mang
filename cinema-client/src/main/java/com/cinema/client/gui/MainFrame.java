@@ -24,16 +24,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
-/**
- * Cửa sổ chính của Client.
- *
- * - Giữ đối tượng {@link BookingController} (lớp xử lý mạng đã có sẵn).
- * - Dùng CardLayout để chuyển giữa 2 màn hình: Đăng nhập  <->  Đặt vé.
- * - Nhận các sự kiện Server đẩy xuống (ClientEventListener). Các sự kiện này đến từ
- *   LUỒNG MẠNG, nên phải chuyển về luồng giao diện bằng SwingUtilities.invokeLater
- *   trước khi đụng vào bất kỳ component Swing nào.
- * - Hàm {@link #call} là cửa ngõ chung để gửi lệnh lên Server: chạy nền + ghi log gói tin.
- */
+/** Cửa sổ chính của Client. */
 public class MainFrame extends JFrame implements ClientEventListener {
 
     private static final String SCREEN_LOGIN = "login";
@@ -83,12 +74,7 @@ public class MainFrame extends JFrame implements ClientEventListener {
         return holdDurationSeconds;
     }
 
-    // ===================== Gửi lệnh lên Server (có ghi log) =====================
-
-    /**
-     * Gửi 1 lệnh lên Server ở luồng nền và ghi lại vào khung "Hoạt động mạng":
-     * "→ TYPE" lúc gửi, "← TYPE OK (x ms)" khi có phản hồi.
-     */
+    /** Gửi 1 lệnh lên Server ở luồng nền và ghi lại vào khung "Hoạt động mạng": "→ TYPE" lúc gửi, "← TYPE OK (x ms)" khi có phản hồi. */
     public <T> void call(Component parent, String type, Callable<T> task,
                          Consumer<T> onSuccess, Consumer<Exception> onError) {
         long start = System.currentTimeMillis();
@@ -119,11 +105,7 @@ public class MainFrame extends JFrame implements ClientEventListener {
         Toast.show(this, message, accent);
     }
 
-    // ===================== Kết nối =====================
-
-    /**
-     * Mở kết nối TCP (TLS) tới Server. Hàm này CHẠY Ở LUỒNG NỀN (được gọi trong runAsync).
-     */
+    /** Mở kết nối TCP (TLS) tới Server. */
     public BookingController connect(String host, int port, boolean useTls) throws CinemaException {
         closeConnection();
         BookingController newController = new BookingController(config.createServerConnection(useTls));
@@ -173,8 +155,6 @@ public class MainFrame extends JFrame implements ClientEventListener {
         new TicketDialog(this, result).setVisible(true);
         bookingPanel.reloadSeats();
     }
-
-    // ================== Sự kiện từ Server (chạy trên luồng mạng) ==================
 
     @Override
     public void onConnected(String clientId, int holdDurationSeconds) {

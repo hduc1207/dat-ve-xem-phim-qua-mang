@@ -21,9 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-/**
- * Bộ quét tìm Cinema Server trong mạng LAN bằng gói tin UDP Broadcast / Loopback (mục 3.5).
- */
+/** Bộ quét tìm Cinema Server trong mạng LAN bằng gói tin UDP Broadcast / Loopback (mục 3.5). */
 public class UdpServerDiscovery {
 
     private static final long DEFAULT_TIMEOUT_MS = 1_500L;

@@ -3,9 +3,7 @@ package com.cinema.shared.protocol.dto;
 import java.io.Serial;
 import java.io.Serializable;
 
-/**
- * Yêu cầu khôi phục phiên làm việc sau khi Client tự động kết nối lại TCP/TLS (mục 2.3).
- */
+/** Yêu cầu khôi phục phiên làm việc sau khi Client tự động kết nối lại TCP/TLS (mục 2.3). */
 public class ResumeSessionRequest implements Serializable {
 
     @Serial

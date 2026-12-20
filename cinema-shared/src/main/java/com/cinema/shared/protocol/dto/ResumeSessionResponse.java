@@ -5,9 +5,7 @@ import com.cinema.shared.model.User;
 import java.io.Serial;
 import java.io.Serializable;
 
-/**
- * Kết quả khôi phục phiên làm việc từ Server trả về khi Client gửi {@link ResumeSessionRequest} hợp lệ.
- */
+/** Kết quả khôi phục phiên làm việc từ Server trả về khi Client gửi {@link ResumeSessionRequest} hợp lệ. */
 public class ResumeSessionResponse implements Serializable {
 
     @Serial

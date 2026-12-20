@@ -24,9 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Quản lý lưu trữ đơn đặt vé, người dùng, vé điện tử và lịch sử thanh toán trên SQL Server.
- */
+/** Quản lý lưu trữ đơn đặt vé, người dùng, vé điện tử và lịch sử thanh toán trên SQL Server. */
 public class BookingRepository {
 
     public record PendingBookingRecord(String bookingId, String userId, BigDecimal totalAmount, Instant holdExpiresAt) {
@@ -59,9 +57,7 @@ public class BookingRepository {
         this.seatRepository = seatRepository;
     }
 
-    /**
-     * Tạo đơn đặt vé ở trạng thái PENDING_PAYMENT dựa trên các ghế khách đang giữ hợp lệ.
-     */
+    /** Tạo đơn đặt vé ở trạng thái PENDING_PAYMENT dựa trên các ghế khách đang giữ hợp lệ. */
     public PendingBookingRecord createPendingBooking(String showtimeId, List<String> seatIds,
                                                      String clientId, User customer,
                                                      PaymentMethod paymentMethod, Instant now)
@@ -165,9 +161,7 @@ public class BookingRepository {
         }
     }
 
-    /**
-     * Xác nhận thanh toán thành công: chốt ghế BOOKED, cập nhật đơn PAID, ghi Payment SUCCESS và phát hành vé.
-     */
+    /** Xác nhận thanh toán thành công: chốt ghế BOOKED, cập nhật đơn PAID, ghi Payment SUCCESS và phát hành vé. */
     public BookingConfirmationResult confirmBookingPaid(String bookingId, String showtimeId,
                                                           List<String> seatIds, String clientId,
                                                           String transactionCode, String rawResponse,
@@ -221,15 +215,13 @@ public class BookingRepository {
         }
     }
 
-    /**
-     * Ghi nhận thanh toán đã trừ tiền thành công nhưng ghế giữ đã hết hạn (C-04) để xử lý hoàn tiền.
-     */
+    /** Ghi nhận thanh toán đã trừ tiền thành công nhưng ghế giữ đã hết hạn (C-04) để xử lý hoàn tiền. */
     public void markBookingPaidExpired(String bookingId, String transactionCode, String rawResponse, Instant now)
             throws SQLException {
         String updateBookingSql = """
                 UPDATE dbo.Bookings
                 SET Status = 'PAID_EXPIRED', PaidAt = ?
-                WHERE BookingId = ? AND Status IN ('PENDING_PAYMENT', 'EXPIRED')
+                WHERE BookingId = ? AND Status IN ('PENDING_PAYMENT', 'EXPIRED', 'CANCELLED')
                 """;
         String updatePaymentSql = """
                 UPDATE dbo.Payments
@@ -261,9 +253,7 @@ public class BookingRepository {
         }
     }
 
-    /**
-     * Tải thông tin đơn hàng từ SQL Server (dùng cho khôi phục sau restart C-07 và kiểm tra chủ sở hữu C-02).
-     */
+    /** Tải thông tin đơn hàng từ SQL Server (dùng cho khôi phục sau restart C-07 và kiểm tra chủ sở hữu C-02). */
     public PersistedBookingRecord findBookingSnapshot(String bookingId) throws SQLException {
         if (db == null) {
             return null;
@@ -298,7 +288,7 @@ public class BookingRepository {
                             rs.getString("ShowtimeId"),
                             seatList,
                             rs.getString("HeldByClientId"),
-                            PaymentMethod.valueOf(rs.getString("PaymentMethod")),
+                            PaymentMethod.fromDatabase(rs.getString("PaymentMethod")),
                             BookingStatus.valueOf(rs.getString("Status")),
                             rs.getBigDecimal("TotalAmount"),
                             customer
@@ -307,6 +297,22 @@ public class BookingRepository {
             }
         }
         return null;
+    }
+
+    public List<String> findPendingBookingIds() throws SQLException {
+        if (db == null) {
+            return List.of();
+        }
+        String sql = "SELECT BookingId FROM dbo.Bookings WHERE Status = 'PENDING_PAYMENT' AND PaymentMethod = 'PAYOS'";
+        List<String> ids = new ArrayList<>();
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                ids.add(rs.getString(1));
+            }
+        }
+        return ids;
     }
 
     public void updateBookingFailedOrCancelled(String bookingId, BookingStatus status, String rawResponse) throws SQLException {
@@ -376,9 +382,7 @@ public class BookingRepository {
         return tickets;
     }
 
-    /**
-     * Lấy 50 đơn gần nhất của một người dùng (phục vụ màn hình "Đơn của tôi" trên GUI Client).
-     */
+    /** Lấy 50 đơn gần nhất của một người dùng (phục vụ màn hình "Đơn của tôi" trên GUI Client). */
     public List<BookingSummary> findBookingsByUser(String userId) throws SQLException {
         String sql = """
                 SELECT TOP 50 b.BookingId, b.ShowtimeId, m.Title AS MovieTitle, r.RoomName,
@@ -405,7 +409,7 @@ public class BookingRepository {
                             startTs != null ? startTs.toLocalDateTime() : null,
                             rs.getString("SeatIds"),
                             rs.getBigDecimal("TotalAmount"),
-                            PaymentMethod.valueOf(rs.getString("PaymentMethod")),
+                            PaymentMethod.fromDatabase(rs.getString("PaymentMethod")),
                             BookingStatus.valueOf(rs.getString("Status")),
                             DatabaseManager.getUtcInstant(rs, "CreatedAt")
                     ));

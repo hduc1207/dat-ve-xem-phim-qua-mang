@@ -5,9 +5,7 @@ import com.cinema.shared.enums.ErrorCode;
 import java.io.Serial;
 import java.util.List;
 
-/**
- * Ném ra khi thời gian tạm giữ ghế (TTL) đã hết hoặc ghế không còn thuộc quyền giữ của khách.
- */
+/** Ném ra khi thời gian tạm giữ ghế (TTL) đã hết hoặc ghế không còn thuộc quyền giữ của khách. */
 public class SeatHoldExpiredException extends CinemaException {
 
     @Serial

@@ -5,10 +5,7 @@ import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
-/**
- * Đảm bảo luồng {@code System.out} và {@code System.err} sử dụng bảng mã UTF-8
- * trên Windows (tránh lỗi thay ký tự tiếng Việt thành '?' khi code page mặc định là CP437/CP1252).
- */
+/** Đảm bảo luồng {@code System.out} và {@code System.err} sử dụng bảng mã UTF-8 trên Windows (tránh lỗi thay ký tự tiếng Việt thành '?' khi code page mặc định là CP437/CP1252). */
 public final class ConsoleEncoding {
 
     private ConsoleEncoding() {

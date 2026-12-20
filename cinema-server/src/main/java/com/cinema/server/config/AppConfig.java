@@ -10,10 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
-/**
- * Nạp tập trung cấu hình từ application.properties (resources) và biến môi
- * trường (.env).
- */
+/** Nạp tập trung cấu hình từ application.properties (resources) và biến môi trường (.env). */
 public class AppConfig {
 
     private static final String PROPERTIES_FILE = "application.properties";
@@ -45,8 +42,7 @@ public class AppConfig {
     }
 
     private Dotenv loadDotenv() {
-        // Hỗ trợ chạy từ thư mục gốc project (dat_ve_qua_mang) hoặc từ module con
-        // (cinema-server)
+        // Hỗ trợ chạy từ thư mục gốc project (dat_ve_qua_mang) hoặc từ module con (cinema-server)
         String directory = ".";
         if (!Files.exists(Path.of(".env")) && Files.exists(Path.of("cinema-server", ".env"))) {
             directory = "cinema-server";
@@ -95,8 +91,6 @@ public class AppConfig {
         return value;
     }
 
-    // --- Socket Server ---
-
     public String getServerHost() {
         return getProperty("server.host", "0.0.0.0");
     }
@@ -117,8 +111,6 @@ public class AppConfig {
         return getIntProperty("server.session.reconnect.grace.seconds", 30);
     }
 
-    // --- UDP LAN Discovery (3.5) ---
-
     public boolean isDiscoveryEnabled() {
         return getBoolProperty("server.discovery.enabled", true);
     }
@@ -130,8 +122,6 @@ public class AppConfig {
     public String getDiscoveryServerName() {
         return getProperty("server.discovery.name", "Cinema Booking Server");
     }
-
-    // --- TLS Socket Security (2.2) ---
 
     public boolean isTlsEnabled() {
         String envOverride = getSecret("TLS_ENABLED", "");
@@ -162,8 +152,6 @@ public class AppConfig {
         );
     }
 
-    // --- Seat Hold TTL ---
-
     public int getSeatHoldDurationSeconds() {
         return getIntProperty("seat.hold.duration.seconds", 300);
     }
@@ -179,8 +167,6 @@ public class AppConfig {
     public boolean isRequireAuthForBooking() {
         return getBoolProperty("security.require.auth.for.booking", true);
     }
-
-    // --- SQL Server ---
 
     public String getDbHost() {
         return getProperty("db.host", "localhost");
@@ -229,8 +215,6 @@ public class AppConfig {
         return requireSecret("DB_PASSWORD");
     }
 
-    // --- SMTP Email ---
-
     public String getSmtpHost() {
         return getProperty("smtp.host", "smtp.gmail.com");
     }
@@ -258,8 +242,6 @@ public class AppConfig {
     public String getSmtpFromName() {
         return getSecret("SMTP_FROM_NAME", "Cinema Ticket System");
     }
-
-    // --- Payment (payOS) ---
 
     public int getPaymentCallbackPort() {
         return getIntProperty("payment.callback.port", 8080);
@@ -291,12 +273,9 @@ public class AppConfig {
                 "http://localhost:" + getPaymentCallbackPort() + "/api/payment/payos-return");
     }
 
-    /** Chu kỳ Server tự hỏi payOS trạng thái các đơn đang chờ (giây). */
     public int getPayOsPollIntervalSeconds() {
         return getIntProperty("payment.payos.poll.seconds", 3);
     }
-
-    // --- Twilio SMS ---
 
     public String getTwilioAccountSid() {
         return getSecret("TWILIO_ACCOUNT_SID", "");

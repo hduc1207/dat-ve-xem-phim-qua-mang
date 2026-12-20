@@ -10,9 +10,7 @@ import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
 
-/**
- * Truy vấn và lưu trữ tài khoản khách hàng trong bảng dbo.Users.
- */
+/** Truy vấn và lưu trữ tài khoản khách hàng trong bảng dbo.Users. */
 public class UserRepository {
 
     public record UserRecord(User user, String passwordHash) {
@@ -87,6 +85,16 @@ public class UserRepository {
             ps.executeUpdate();
         }
         return findById(userId).orElseThrow();
+    }
+
+    public boolean updatePasswordHash(String userId, String passwordHash) throws SQLException {
+        String sql = "UPDATE dbo.Users SET PasswordHash = ? WHERE UserId = ?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, passwordHash);
+            ps.setString(2, userId);
+            return ps.executeUpdate() == 1;
+        }
     }
 
     public Optional<User> findById(String userId) throws SQLException {

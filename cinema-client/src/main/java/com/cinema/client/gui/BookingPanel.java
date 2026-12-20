@@ -49,17 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Màn hình 2: Đặt vé.
- *
- *  ┌──────────── Thanh trên: tên người dùng, "Đơn của tôi", "Đăng xuất" ──────────────────────────┐
- *  │ Phim             │                                               │  Đồng hồ giữ ghế (vòng)   │
- *  │ Suất chiếu       │      Màn hình cong + Sơ đồ ghế (realtime)      │  Ghế đã chọn, tổng tiền   │
- *  │ Hoạt động mạng   │                                               │  Giữ / Nhả / Thanh toán   │
- *  └──────────────────┴───────────────────────────────────────────────┴───────────────────────────┘
- *
- * Quy trình đặt vé 2 bước: chọn ghế -> "Giữ ghế" (HOLD_SEATS) -> "Thanh toán" (INIT_PAYMENT...).
- */
+/** Màn hình 2: Đặt vé. */
 public class BookingPanel extends JPanel {
 
     private static final int PING_INTERVAL_MS = 3000;
@@ -70,20 +60,16 @@ public class BookingPanel extends JPanel {
     private final NetworkPanel networkPanel;
     private BookingController controller;
 
-    // --- Thanh trên ---
     private final JLabel userLabel = new JLabel();
 
-    // --- Cột trái ---
     private final DefaultListModel<Movie> movieModel = new DefaultListModel<>();
     private final JList<Movie> movieList = new JList<>(movieModel);
     private final DefaultListModel<Showtime> showtimeModel = new DefaultListModel<>();
     private final JList<Showtime> showtimeList = new JList<>(showtimeModel);
 
-    // --- Giữa: sơ đồ ghế ---
     private final JLabel seatTitle = new JLabel("Bấm chọn một suất chiếu bên trái để xem sơ đồ ghế", JLabel.CENTER);
     private final JPanel seatGrid = new JPanel(new GridBagLayout());
 
-    // --- Cột phải ---
     private final CountdownRing countdownRing = new CountdownRing();
     private final JTextArea selectionText = new JTextArea(6, 18);
     private final JLabel totalLabel = new JLabel("Tổng: 0 đ");
@@ -91,7 +77,6 @@ public class BookingPanel extends JPanel {
     private final JButton releaseButton = UiUtils.button("Nhả ghế", null);
     private final JButton payButton = UiUtils.button("Thanh toán", UiUtils.SUCCESS);
 
-    // --- Dữ liệu ---
     private Movie currentMovie;
     private Showtime currentShowtime;
     private final Map<String, Seat> seats = new LinkedHashMap<>();          // seatId -> trạng thái ghế
@@ -112,10 +97,6 @@ public class BookingPanel extends JPanel {
         add(buildSeatArea(), BorderLayout.CENTER);
         add(buildRightColumn(), BorderLayout.EAST);
     }
-
-    // =========================================================================
-    //                              DỰNG GIAO DIỆN
-    // =========================================================================
 
     private JComponent buildTopBar() {
         JPanel bar = new JPanel(new BorderLayout());
@@ -248,10 +229,6 @@ public class BookingPanel extends JPanel {
         return col;
     }
 
-    // =========================================================================
-    //                        BẮT ĐẦU / KẾT THÚC PHIÊN
-    // =========================================================================
-
     /** Gọi khi vừa đăng nhập xong. */
     public void start(BookingController controller, User user) {
         this.controller = controller;
@@ -294,10 +271,6 @@ public class BookingPanel extends JPanel {
         }, networkPanel::setPing, err -> networkPanel.setPingFailed());
     }
 
-    // =========================================================================
-    //                    TẢI PHIM / SUẤT CHIẾU / SƠ ĐỒ GHẾ
-    // =========================================================================
-
     private void loadMovies() {
         frame.call(this, "GET_MOVIES", controller::getMovies, movies -> {
             movieModel.clear();
@@ -322,11 +295,7 @@ public class BookingPanel extends JPanel {
         });
     }
 
-    /**
-     * Sửa lỗi #5: trước khi rời suất chiếu đang xem (đổi phim / đổi suất), nếu còn ghế đang giữ
-     * thì hỏi người dùng. Đồng ý -> nhả ghế rồi mới chuyển; không đồng ý -> giữ nguyên lựa chọn cũ.
-     * Nhờ vậy không còn trường hợp ghế bị giữ ở suất A mà người dùng không thể thanh toán/nhả được.
-     */
+    /** Sửa lỗi #5: trước khi rời suất chiếu đang xem (đổi phim / đổi suất), nếu còn ghế đang giữ thì hỏi người dùng. */
     private void leaveCurrentShowtime(Runnable proceed, Runnable stay) {
         List<String> mine = currentShowtime != null && controller != null ? myHeldSeatIds() : List.of();
         if (mine.isEmpty()) {
@@ -482,14 +451,7 @@ public class BookingPanel extends JPanel {
         updateSelectionInfo();
     }
 
-    // =========================================================================
-    //                     SỰ KIỆN REALTIME TỪ SERVER (đã ở EDT)
-    // =========================================================================
-
-    /**
-     * Server đẩy SEAT_UPDATED: chỉ cập nhật những ghế thay đổi, cho ghế đó nháy sáng,
-     * và hiện thông báo nếu thay đổi do NGƯỜI KHÁC gây ra.
-     */
+    /** Server đẩy SEAT_UPDATED: chỉ cập nhật những ghế thay đổi, cho ghế đó nháy sáng, và hiện thông báo nếu thay đổi do NGƯỜI KHÁC gây ra. */
     public void applySeatUpdate(SeatUpdateEvent event) {
         if (currentShowtime == null || !currentShowtime.getId().equals(event.getShowtimeId())) {
             return;
@@ -502,8 +464,7 @@ public class BookingPanel extends JPanel {
             Seat before = seats.put(id, updated);
             boolean wasMine = before != null && controller.isMyHeldSeat(before);
             boolean mine = controller.isMyHeldSeat(updated);
-            // Gói push của CHÍNH lệnh giữ ghế của mình có thể đến trước phản hồi HOLD_SEATS:
-            // ghế đang chọn chuyển sang "mình giữ" là bình thường, chỉ báo "bị lấy mất" khi người khác giữ/mua.
+            // Gói push của CHÍNH lệnh giữ ghế của mình có thể đến trước phản hồi HOLD_SEATS: ghế đang chọn chuyển sang "mình giữ" là bình thường, chỉ báo "bị lấy mất" khi người khác giữ/mua.
             if (!isAvailable(updated) && selectedSeatIds.remove(id) && !mine) {
                 lostSelection.add(id);
             }
@@ -543,10 +504,6 @@ public class BookingPanel extends JPanel {
         frame.toast("Hết thời gian giữ ghế! Ghế đã được trả lại cho người khác.", UiUtils.DANGER);
         reloadSeats();
     }
-
-    // =========================================================================
-    //                           GIỮ GHẾ / NHẢ GHẾ / THANH TOÁN
-    // =========================================================================
 
     private List<String> myHeldSeatIds() {
         List<String> ids = new ArrayList<>();
@@ -654,8 +611,6 @@ public class BookingPanel extends JPanel {
             countdownRing.reset();
         }
     }
-
-    // =========================================================================
 
     private static JLabel rowLabel(String text) {
         JLabel l = new JLabel(text, JLabel.CENTER);

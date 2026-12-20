@@ -9,10 +9,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * Điều phối bất đồng bộ việc gửi Email QR và SMS sau khi chốt vé thành công,
- * đảm bảo không bao giờ giữ khóa synchronized hoặc làm treo luồng Socket.
- */
+/** Điều phối bất đồng bộ việc gửi Email QR và SMS sau khi chốt vé thành công, đảm bảo không bao giờ giữ khóa synchronized hoặc làm treo luồng Socket. */
 public class NotificationDispatcher implements AutoCloseable {
 
     private final EmailService emailService;

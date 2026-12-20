@@ -7,9 +7,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Tác vụ chạy định kỳ ở nền để thu hồi các ghế HOLDING đã quá thời gian giữ chỗ.
- */
+/** Tác vụ chạy định kỳ ở nền để thu hồi các ghế HOLDING đã quá thời gian giữ chỗ. */
 public class SeatHoldExpirationTask implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(SeatHoldExpirationTask.class);

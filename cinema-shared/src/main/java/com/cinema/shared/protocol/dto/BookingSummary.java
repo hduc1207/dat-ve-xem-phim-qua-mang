@@ -9,10 +9,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 
-/**
- * Một dòng trong danh sách "Đơn của tôi" (lệnh GET_MY_BOOKINGS).
- * Chỉ chứa thông tin tóm tắt; muốn xem vé chi tiết thì gọi CHECK_PAYMENT_STATUS.
- */
+/** Một dòng trong danh sách "Đơn của tôi" (lệnh GET_MY_BOOKINGS). */
 public class BookingSummary implements Serializable {
 
     @Serial

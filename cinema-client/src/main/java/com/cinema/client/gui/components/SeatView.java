@@ -14,13 +14,7 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 
-/**
- * Một chiếc ghế trên sơ đồ, TỰ VẼ bằng Graphics2D (không dùng JButton mặc định):
- *  - Hình ghế có tựa lưng + đệm ngồi, ghế đôi có 2 đệm.
- *  - Phóng to nhẹ khi rê chuột.
- *  - {@link #flash()}: nháy viền sáng vài lần -> dùng khi Server đẩy SEAT_UPDATED,
- *    giúp người xem thấy rõ ghế vừa bị người khác thay đổi theo thời gian thực.
- */
+/** Một chiếc ghế trên sơ đồ, TỰ VẼ bằng Graphics2D (không dùng JButton mặc định): - Hình ghế có tựa lưng + đệm ngồi, ghế đôi có 2 đệm. */
 public class SeatView extends JComponent {
 
     private static final int W = 50;

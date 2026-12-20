@@ -10,9 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
-/**
- * Gói tin giao tiếp chuẩn hóa truyền qua ObjectOutputStream / ObjectInputStream giữa Client và Server.
- */
+/** Gói tin giao tiếp chuẩn hóa truyền qua ObjectOutputStream / ObjectInputStream giữa Client và Server. */
 public class Message implements Serializable {
 
     @Serial

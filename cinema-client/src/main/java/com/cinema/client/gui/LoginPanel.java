@@ -14,24 +14,21 @@ import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.List;
 
-/**
- * Màn hình 1: Kết nối Server + Đăng nhập / Đăng ký.
- *
- * Bước 1: nhập (hoặc tự tìm qua UDP) địa chỉ Server rồi bấm "Kết nối".
- * Bước 2: đăng nhập hoặc đăng ký tài khoản -> sang màn hình đặt vé.
- */
+/** Màn hình 1: Kết nối Server + Đăng nhập / Đăng ký. */
 public class LoginPanel extends JPanel {
 
     private final MainFrame frame;
     private final ClientConfig config;
 
-    // --- Khu vực kết nối ---
     private final JTextField hostField = new JTextField(14);
     private final JTextField portField = new JTextField(6);
     private final JCheckBox tlsCheck = new JCheckBox("Mã hóa TLS");
@@ -39,12 +36,11 @@ public class LoginPanel extends JPanel {
     private final JButton connectButton = UiUtils.button("Kết nối", UiUtils.SEAT_SELECTED);
     private final JLabel statusLabel = new JLabel("Chưa kết nối");
 
-    // --- Tab đăng nhập ---
     private final JTextField loginEmail = new JTextField(22);
     private final JPasswordField loginPassword = new JPasswordField(22);
     private final JButton loginButton = UiUtils.button("Đăng nhập", UiUtils.SUCCESS);
+    private final JButton forgotButton = linkButton("Quên mật khẩu?");
 
-    // --- Tab đăng ký ---
     private final JTextField regName = new JTextField(22);
     private final JTextField regEmail = new JTextField(22);
     private final JTextField regPhone = new JTextField(22);
@@ -95,6 +91,7 @@ public class LoginPanel extends JPanel {
         connectButton.addActionListener(e -> connect());
         loginButton.addActionListener(e -> login());
         loginPassword.addActionListener(e -> login());
+        forgotButton.addActionListener(e -> openForgotPassword());
         registerButton.addActionListener(e -> register());
 
         setAuthEnabled(false);
@@ -120,6 +117,8 @@ public class LoginPanel extends JPanel {
         c.gridx = 1;
         c.gridy++;
         p.add(loginButton, c);
+        c.gridy++;
+        p.add(forgotButton, c);
         return p;
     }
 
@@ -135,8 +134,6 @@ public class LoginPanel extends JPanel {
         p.add(registerButton, c);
         return p;
     }
-
-    // ===================== Xử lý nút bấm =====================
 
     /** Gửi gói UDP broadcast để tìm Server trong mạng LAN, tự điền host/port. */
     private void discoverServer() {
@@ -213,6 +210,19 @@ public class LoginPanel extends JPanel {
                 });
     }
 
+    private void openForgotPassword() {
+        if (frame.getController() == null) {
+            UiUtils.showInfo(this, "Hãy kết nối tới Server trước");
+            return;
+        }
+        new ForgotPasswordDialog(SwingUtilities.getWindowAncestor(this), frame, loginEmail.getText(),
+                email -> {
+                    loginEmail.setText(email);
+                    loginPassword.setText("");
+                    loginPassword.requestFocusInWindow();
+                }).setVisible(true);
+    }
+
     private void register() {
         BookingController ctrl = frame.getController();
         if (ctrl == null) {
@@ -239,8 +249,6 @@ public class LoginPanel extends JPanel {
                     UiUtils.showError(this, err);
                 });
     }
-
-    // ===================== Trạng thái màn hình =====================
 
     /** Cập nhật màn hình theo trạng thái kết nối; {@code message} (nếu có) hiện dưới dạng thông báo. */
     public void reset(boolean connected, String message) {
@@ -270,13 +278,22 @@ public class LoginPanel extends JPanel {
 
     private void setAuthEnabled(boolean enabled) {
         authTabs.setEnabled(enabled);
-        for (JComponent comp : new JComponent[]{loginEmail, loginPassword, loginButton,
+        for (JComponent comp : new JComponent[]{loginEmail, loginPassword, loginButton, forgotButton,
                 regName, regEmail, regPhone, regPassword, registerButton}) {
             comp.setEnabled(enabled);
         }
     }
 
-    // ===================== Hàm phụ dựng layout =====================
+    private static JButton linkButton(String text) {
+        JButton b = new JButton("<html><u>" + text + "</u></html>");
+        b.setBorderPainted(false);
+        b.setContentAreaFilled(false);
+        b.setFocusPainted(false);
+        b.setForeground(UiUtils.SEAT_SELECTED);
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.setHorizontalAlignment(SwingConstants.LEFT);
+        return b;
+    }
 
     private static GridBagConstraints gbc() {
         GridBagConstraints c = new GridBagConstraints();

@@ -1,8 +1,6 @@
 package com.cinema.server;
 
-/**
- * Điểm khởi chạy giao diện quản trị Cinema Server Dashboard thời gian thực (Swing + FlatLaf).
- */
+/** Điểm khởi chạy giao diện quản trị Cinema Server Dashboard thời gian thực (Swing + FlatLaf). */
 public final class ServerGuiApplication {
 
     private ServerGuiApplication() {

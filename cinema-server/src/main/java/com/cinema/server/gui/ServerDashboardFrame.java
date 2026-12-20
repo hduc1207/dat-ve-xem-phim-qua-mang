@@ -1,6 +1,10 @@
 package com.cinema.server.gui;
 
 import com.cinema.server.config.DatabaseManager;
+import com.cinema.server.monitor.ClientActivityMonitor;
+import com.cinema.server.monitor.ClientActivityMonitor.ActivityEvent;
+import com.cinema.server.monitor.ClientActivityMonitor.ClientView;
+import com.cinema.server.monitor.ClientActivityMonitor.PaymentStage;
 import com.cinema.server.network.ClientSessionRegistry;
 import com.cinema.server.repository.BookingRepository;
 import com.cinema.server.repository.SeatRepository;
@@ -15,7 +19,10 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTable;
+import javax.swing.ListSelectionModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
@@ -29,22 +36,16 @@ import java.awt.Font;
 import java.awt.GridLayout;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-/**
- * Bảng điều khiển (Dashboard) của Server, cập nhật thời gian thực:
- *  - 4 ô thống kê: Client online, vé đã bán, doanh thu, trạng thái CSDL
- *  - Bảng các Client đang kết nối
- *  - Bảng tình trạng ghế của từng suất chiếu
- *  - Nhật ký sự kiện mạng (client vào/ra, mất kết nối, broadcast ghế)
- *
- * Cách cập nhật: một javax.swing.Timer chạy mỗi 2 giây, lấy dữ liệu ở LUỒNG NỀN (SwingWorker,
- * vì có truy vấn SQL), rồi đổ dữ liệu vào bảng trên EDT.
- */
+/** Bảng điều khiển (Dashboard) của Server, cập nhật thời gian thực: - 4 ô thống kê: Client online, vé đã bán, doanh thu, trạng thái CSDL - Bảng các Client đang kết nối - Bảng tình trạng ghế của từng suất chiếu - Nhật ký sự kiện mạng (client vào/ra, mất kết nối, broadcast ghế) Cách cập nhật: một javax.swing.Timer chạy mỗi 2 giây, lấy dữ liệu ở LUỒNG NỀN (SwingWorker, vì có truy vấn SQL), rồi đổ dữ liệu vào bảng trên EDT. */
 public class ServerDashboardFrame extends JFrame {
 
     private static final int REFRESH_MS = 2000;
@@ -61,8 +62,22 @@ public class ServerDashboardFrame extends JFrame {
     private final JLabel revenueValue = statValue();
     private final JLabel dbValue = statValue();
 
+    private static final int CLIENT_REFRESH_MS = 1000;
+    private static final int COL_ACTION = 4;
+    private static final int COL_REMAINING = 8;
+    private static final int COL_PAYMENT = 9;
+
     private final DefaultTableModel clientModel = readOnlyModel(
-            "Client ID", "Địa chỉ IP", "Người dùng", "Đang xem suất", "Trạng thái");
+            "Client ID", "Người dùng", "Địa chỉ IP", "Kết nối", "Thao tác gần nhất", "Lúc",
+            "Đang xem suất", "Ghế đang giữ", "Còn lại", "Thanh toán");
+    private final JTable clientTable = table(clientModel);
+    private final JTextArea activityArea = new JTextArea();
+    private final JTextArea historyArea = new JTextArea();
+    private final JLabel historyTitle = new JLabel("Chọn 1 Client trong bảng để xem lịch sử thao tác");
+    private final ClientActivityMonitor monitor;
+    private String selectedClientId;
+    private final java.util.Map<String, ClientView> viewsById = new java.util.HashMap<>();
+    private final Timer clientTimer;
     private final DefaultTableModel showtimeModel = readOnlyModel(
             "Suất", "Phim", "Phòng", "Giờ chiếu", "Trống", "Đang giữ", "Đã bán", "Lấp đầy");
     private final JTextArea logArea = new JTextArea();
@@ -84,6 +99,7 @@ public class ServerDashboardFrame extends JFrame {
         this.sessionRegistry = sessionRegistry;
         this.seatRepository = seatRepository;
         this.bookingRepository = bookingRepository;
+        this.monitor = sessionRegistry.getActivityMonitor();
 
         JPanel root = new JPanel(new BorderLayout(10, 10));
         root.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
@@ -105,9 +121,13 @@ public class ServerDashboardFrame extends JFrame {
         refreshTimer = new Timer(REFRESH_MS, e -> refresh());
         refreshTimer.setInitialDelay(0);
         refreshTimer.start();
-    }
 
-    // ============================ Dựng giao diện ============================
+        monitor.addListener(this::appendActivity);
+        monitor.recentEvents(200).forEach(this::appendActivity);
+        clientTimer = new Timer(CLIENT_REFRESH_MS, e -> refreshClients());
+        clientTimer.setInitialDelay(0);
+        clientTimer.start();
+    }
 
     private JPanel buildHeader(String serverInfo) {
         JLabel title = new JLabel("CINEMA SERVER");
@@ -140,27 +160,202 @@ public class ServerDashboardFrame extends JFrame {
     }
 
     private JSplitPane buildCenter() {
-        JSplitPane tables = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
-                titled("Client đang kết nối", new JScrollPane(table(clientModel))),
+        clientTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        clientTable.setDefaultRenderer(Object.class, new ClientCellRenderer());
+        clientTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                int row = clientTable.getSelectedRow();
+                if (row >= 0) {
+                    selectedClientId = (String) clientModel.getValueAt(clientTable.convertRowIndexToModel(row), 0);
+                    showHistory();
+                }
+            }
+        });
+        int[] widths = {110, 170, 110, 90, 300, 70, 70, 140, 70, 230};
+        for (int i = 0; i < widths.length; i++) {
+            clientTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        clientTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+
+        JSplitPane tables = new JSplitPane(JSplitPane.VERTICAL_SPLIT,
+                titled("Client đang kết nối (bấm 1 dòng để xem lịch sử thao tác)", new JScrollPane(clientTable)),
                 titled("Tình trạng ghế theo suất chiếu", new JScrollPane(table(showtimeModel))));
-        tables.setResizeWeight(0.45);
+        tables.setResizeWeight(0.6);
 
-        logArea.setEditable(false);
-        logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        JButton clear = new JButton("Xóa log");
-        clear.addActionListener(e -> logArea.setText(""));
-        JPanel logPanel = titled("Nhật ký sự kiện", new JScrollPane(logArea));
-        JPanel clearRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        clearRow.add(clear);
-        logPanel.add(clearRow, BorderLayout.SOUTH);
-        logPanel.setPreferredSize(new Dimension(0, 220));
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("Hoạt động của Client", logPanel(activityArea));
+        JPanel historyPanel = new JPanel(new BorderLayout(0, 6));
+        historyTitle.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        historyPanel.add(historyTitle, BorderLayout.NORTH);
+        historyPanel.add(new JScrollPane(monospaced(historyArea)), BorderLayout.CENTER);
+        tabs.addTab("Lịch sử Client đang chọn", historyPanel);
+        tabs.addTab("Nhật ký hệ thống", logPanel(logArea));
+        tabs.setPreferredSize(new Dimension(0, 240));
 
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tables, logPanel);
-        split.setResizeWeight(0.65);
+        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tables, tabs);
+        split.setResizeWeight(0.7);
         return split;
     }
 
-    // ============================ Làm mới dữ liệu ============================
+    private JPanel logPanel(JTextArea area) {
+        JButton clear = new JButton("Xóa log");
+        clear.addActionListener(e -> area.setText(""));
+        JPanel panel = new JPanel(new BorderLayout(0, 4));
+        panel.add(new JScrollPane(monospaced(area)), BorderLayout.CENTER);
+        JPanel clearRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        clearRow.add(clear);
+        panel.add(clearRow, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private static JTextArea monospaced(JTextArea area) {
+        area.setEditable(false);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        return area;
+    }
+
+    private void refreshClients() {
+        List<ClientSessionRegistry.ClientSessionInfo> sessions = sessionRegistry.getActiveSessionsSnapshot();
+        Instant now = Instant.now();
+        viewsById.clear();
+        clientModel.setRowCount(0);
+        int reselect = -1;
+        for (ClientSessionRegistry.ClientSessionInfo c : sessions) {
+            ClientView v = monitor.view(c.clientId());
+            viewsById.put(c.clientId(), v);
+            String user = c.userEmail() != null ? c.userEmail() : (v.user() != null ? v.user() : "(chưa đăng nhập)");
+            String connection = c.detached() ? "Mất kết nối tạm" : "Online"
+                    + (v.connectedAt() != null ? " " + shortDuration(Duration.between(v.connectedAt(), now)) : "");
+            clientModel.addRow(new Object[]{
+                    c.clientId(), user, c.remoteAddress(), connection,
+                    v.lastAction() != null ? v.lastAction() : "",
+                    v.lastActionAt() != null ? TIME.format(v.lastActionAt().atZone(ZoneId.systemDefault())) : "",
+                    c.viewingShowtimeId() != null ? c.viewingShowtimeId() : "",
+                    describeHolds(v), remaining(v, now), describePayment(v)
+            });
+            if (c.clientId().equals(selectedClientId)) {
+                reselect = clientModel.getRowCount() - 1;
+            }
+        }
+        if (reselect >= 0) {
+            int viewRow = clientTable.convertRowIndexToView(reselect);
+            if (viewRow >= 0) {
+                clientTable.getSelectionModel().setSelectionInterval(viewRow, viewRow);
+            }
+        }
+        if (selectedClientId != null) {
+            showHistory();
+        }
+    }
+
+    private static String describeHolds(ClientView v) {
+        if (v.holds().isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (ClientActivityMonitor.HeldSeats h : v.holds()) {
+            if (!sb.isEmpty()) {
+                sb.append("; ");
+            }
+            sb.append(String.join(", ", h.seatIds())).append(" (").append(h.showtimeId()).append(')');
+        }
+        return sb.toString();
+    }
+
+    private static String remaining(ClientView v, Instant now) {
+        Instant expiry = v.earliestHoldExpiry();
+        if (expiry == null) {
+            return "";
+        }
+        long seconds = Math.max(0, Duration.between(now, expiry).getSeconds());
+        return String.format("%02d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private static String describePayment(ClientView v) {
+        if (v.payment() == null) {
+            return "";
+        }
+        ClientActivityMonitor.PaymentInfo p = v.payment();
+        String amount = p.amount() != null
+                ? " " + NumberFormat.getNumberInstance(Locale.of("vi", "VN")).format(p.amount()) + " đ" : "";
+        return p.stage().label() + " - " + p.bookingId() + amount;
+    }
+
+    private static String shortDuration(Duration d) {
+        long s = d.getSeconds();
+        return s < 60 ? s + "s" : s < 3600 ? (s / 60) + " phút" : (s / 3600) + " giờ";
+    }
+
+    private void showHistory() {
+        ClientView v = viewsById.get(selectedClientId);
+        String who = v != null && v.user() != null ? " (" + v.user() + ")" : "";
+        historyTitle.setText("Lịch sử thao tác của " + selectedClientId + who);
+        StringBuilder sb = new StringBuilder();
+        for (ActivityEvent e : monitor.history(selectedClientId, 100)) {
+            sb.append(formatEvent(e, false)).append('\n');
+        }
+        if (!sb.toString().equals(historyArea.getText())) {
+            historyArea.setText(sb.toString());
+            historyArea.setCaretPosition(historyArea.getDocument().getLength());
+        }
+    }
+
+    private void appendActivity(ActivityEvent e) {
+        String line = formatEvent(e, true) + "\n";
+        SwingUtilities.invokeLater(() -> {
+            activityArea.append(line);
+            activityArea.setCaretPosition(activityArea.getDocument().getLength());
+        });
+    }
+
+    private static String formatEvent(ActivityEvent e, boolean withClient) {
+        String time = "[" + TIME.format(e.at().atZone(ZoneId.systemDefault())) + "] ";
+        String tag = switch (e.kind()) {
+            case CONNECTION -> "[MẠNG]     ";
+            case ACTION -> "[THAO TÁC]  ";
+            case SEAT -> "[GHẾ]      ";
+            case PAYMENT -> "[THANH TOÁN]";
+            case ERROR -> "[LỖI]      ";
+        };
+        String who = withClient ? e.clientId() + (e.user() != null ? " (" + e.user() + ")" : "") + ": " : "";
+        return time + tag + " " + who + e.text();
+    }
+
+    private class ClientCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public java.awt.Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
+                                                                boolean focus, int row, int column) {
+            java.awt.Component c = super.getTableCellRendererComponent(table, value, selected, focus, row, column);
+            if (selected) {
+                return c;
+            }
+            c.setForeground(table.getForeground());
+            String clientId = (String) clientModel.getValueAt(table.convertRowIndexToModel(row), 0);
+            ClientView v = viewsById.get(clientId);
+            if (v == null) {
+                return c;
+            }
+            int modelCol = table.convertColumnIndexToModel(column);
+            if (modelCol == COL_ACTION && v.lastActionFailed()) {
+                c.setForeground(new Color(0xEB5757));
+            } else if (modelCol == COL_REMAINING && v.earliestHoldExpiry() != null) {
+                long left = Duration.between(Instant.now(), v.earliestHoldExpiry()).getSeconds();
+                c.setForeground(left < 60 ? new Color(0xEB5757) : new Color(0xF2C94C));
+            } else if (modelCol == COL_PAYMENT && v.payment() != null) {
+                c.setForeground(paymentColor(v.payment().stage()));
+            }
+            return c;
+        }
+    }
+
+    private static Color paymentColor(PaymentStage stage) {
+        return switch (stage) {
+            case PAID -> new Color(0x27AE60);
+            case PENDING -> new Color(0xF2C94C);
+            case CANCELLED, EXPIRED -> new Color(0x9AA0A6);
+            case FAILED, PAID_EXPIRED -> new Color(0xEB5757);
+        };
+    }
 
     private void refresh() {
         new SwingWorker<Snapshot, Void>() {
@@ -201,16 +396,6 @@ public class ServerDashboardFrame extends JFrame {
         dbValue.setText(s.dbHealthy() ? "● Hoạt động" : "● Mất kết nối");
         dbValue.setForeground(s.dbHealthy() ? new Color(0x27AE60) : new Color(0xEB5757));
 
-        clientModel.setRowCount(0);
-        for (ClientSessionRegistry.ClientSessionInfo c : s.sessions()) {
-            clientModel.addRow(new Object[]{
-                    c.clientId(), c.remoteAddress(),
-                    c.userEmail() != null ? c.userEmail() : "(khách)",
-                    c.viewingShowtimeId() != null ? c.viewingShowtimeId() : "",
-                    c.detached() ? "Mất kết nối tạm" : "Online"
-            });
-        }
-
         showtimeModel.setRowCount(0);
         for (SeatRepository.ShowtimeSeatStats st : s.showtimes()) {
             showtimeModel.addRow(new Object[]{
@@ -221,8 +406,6 @@ public class ServerDashboardFrame extends JFrame {
             });
         }
     }
-
-    // ============================ Nhật ký ============================
 
     /** Ghi 1 dòng log; an toàn khi gọi từ bất kỳ luồng nào. */
     public void log(String message) {
@@ -269,11 +452,10 @@ public class ServerDashboardFrame extends JFrame {
                 "Dừng Server? Toàn bộ Client sẽ bị ngắt kết nối.", "Xác nhận", JOptionPane.YES_NO_OPTION);
         if (answer == JOptionPane.YES_OPTION) {
             refreshTimer.stop();
+            clientTimer.stop();
             System.exit(0); // shutdown hook trong ServerApplication sẽ đóng socket, DB...
         }
     }
-
-    // ============================ Hàm phụ ============================
 
     private static JLabel statValue() {
         JLabel l = new JLabel("-");

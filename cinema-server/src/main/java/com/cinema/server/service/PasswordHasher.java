@@ -7,9 +7,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 
-/**
- * Băm và kiểm tra mật khẩu an toàn bằng PBKDF2WithHmacSHA256 + muối ngẫu nhiên (không cần thư viện ngoài).
- */
+/** Băm và kiểm tra mật khẩu an toàn bằng PBKDF2WithHmacSHA256 + muối ngẫu nhiên (không cần thư viện ngoài). */
 public class PasswordHasher {
 
     private static final String ALGORITHM = "PBKDF2WithHmacSHA256";

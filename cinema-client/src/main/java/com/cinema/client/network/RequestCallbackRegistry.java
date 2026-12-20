@@ -5,10 +5,7 @@ import com.cinema.shared.protocol.Message;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Ghép cặp gói tin Request và Response theo requestId khi nhiều luồng hoặc Push
- * dùng chung một kết nối TCP Socket.
- */
+/** Ghép cặp gói tin Request và Response theo requestId khi nhiều luồng hoặc Push dùng chung một kết nối TCP Socket. */
 public class RequestCallbackRegistry {
 
     private final ConcurrentHashMap<String, CompletableFuture<Message>> pendingRequests = new ConcurrentHashMap<>();

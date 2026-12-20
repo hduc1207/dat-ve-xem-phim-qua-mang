@@ -8,13 +8,12 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/**
- * Truy vấn thông tin suất chiếu kết hợp tên phim và tên phòng chiếu.
- */
+/** Truy vấn thông tin suất chiếu kết hợp tên phim và tên phòng chiếu. */
 public class ShowtimeRepository {
 
     private static final String BASE_SELECT = """
@@ -45,11 +44,12 @@ public class ShowtimeRepository {
     }
 
     public List<Showtime> findByMovieId(String movieId) throws SQLException {
-        String sql = BASE_SELECT + " WHERE s.MovieId = ? ORDER BY s.StartTime ASC";
+        String sql = BASE_SELECT + " WHERE s.MovieId = ? AND s.StartTime > ? ORDER BY s.StartTime ASC";
         List<Showtime> list = new ArrayList<>();
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, movieId);
+            ps.setTimestamp(2, Timestamp.valueOf(LocalDateTime.now()));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapRow(rs));
@@ -73,9 +73,7 @@ public class ShowtimeRepository {
         return Optional.empty();
     }
 
-    /**
-     * Kiểm tra suất chiếu có tồn tại trước khi tạo khóa showtimeLock (TB-01).
-     */
+    /** Kiểm tra suất chiếu có tồn tại trước khi tạo khóa showtimeLock (TB-01). */
     public boolean existsById(String showtimeId) throws SQLException {
         if (db == null) {
             return true;
@@ -86,6 +84,24 @@ public class ShowtimeRepository {
             ps.setString(1, showtimeId);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
+            }
+        }
+    }
+
+    public boolean hasStarted(String showtimeId) throws SQLException {
+        if (db == null) {
+            return false;
+        }
+        String sql = "SELECT StartTime FROM dbo.Showtimes WHERE ShowtimeId = ?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, showtimeId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return false;
+                }
+                Timestamp startTs = rs.getTimestamp("StartTime");
+                return startTs != null && !startTs.toLocalDateTime().isAfter(LocalDateTime.now());
             }
         }
     }

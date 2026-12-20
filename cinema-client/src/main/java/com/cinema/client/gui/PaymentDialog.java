@@ -22,16 +22,7 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
 
-/**
- * Hộp thoại thanh toán qua payOS (chuyển khoản ngân hàng bằng mã VietQR).
- *
- * 1. Bấm "Tạo mã QR" -> gửi INIT_PAYMENT; Server tạo đơn PENDING_PAYMENT và link payOS,
- *    trả về chuỗi VietQR -> hiển thị thành mã QR.
- * 2. Khách quét mã bằng app ngân hàng bất kỳ (hoặc bấm "Mở trang thanh toán").
- * 3. Server tự hỏi payOS mỗi vài giây; khi thấy đã nhận đủ tiền, Server chốt vé và đẩy gói
- *    BOOKING_COMPLETED xuống -> hộp thoại tự đóng và hiện vé.
- *    Có thể bấm "Kiểm tra trạng thái" (CHECK_PAYMENT_STATUS) để hỏi ngay.
- */
+/** Hộp thoại thanh toán qua payOS (chuyển khoản ngân hàng bằng mã VietQR). */
 public class PaymentDialog extends JDialog {
 
     private final MainFrame frame;
@@ -114,12 +105,10 @@ public class PaymentDialog extends JDialog {
         setLocationRelativeTo(owner);
     }
 
-    /** Kết quả thanh toán (null nếu người dùng đóng/hủy mà chưa trả tiền). */
     public BookingResultResponse getResult() {
         return result;
     }
 
-    /** Bật/tắt nút theo bước: chưa tạo đơn / đã tạo đơn. */
     private void setStep(boolean bookingCreated) {
         createButton.setEnabled(!bookingCreated);
         openBrowserButton.setVisible(bookingCreated && pending.getPaymentUrl() != null);
@@ -176,11 +165,7 @@ public class PaymentDialog extends JDialog {
         });
     }
 
-    /**
-     * Đóng hộp thoại khi đơn còn chờ thanh toán: hỏi Hủy đơn (nhả ghế) hay Để sau.
-     * "Để sau": đơn vẫn giữ nguyên; bấm "Thanh toán" lại thì Server trả về CHÍNH đơn này
-     * (không tạo đơn trùng — xem sửa lỗi #1 ở BookingService.initPayment).
-     */
+    /** Đóng hộp thoại khi đơn còn chờ thanh toán: hỏi Hủy đơn (nhả ghế) hay Để sau. */
     private void onCloseRequested() {
         if (pending == null || result != null) {
             dispose();

@@ -50,9 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử xác minh 4 lỗi mức Nghiêm trọng (NT-01 đến NT-04) đã được khắc phục.
- */
+/** Kiểm thử xác minh 4 lỗi mức Nghiêm trọng (NT-01 đến NT-04) đã được khắc phục. */
 class CriticalSecurityFixesTest {
 
     @Test

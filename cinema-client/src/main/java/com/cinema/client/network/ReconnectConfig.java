@@ -1,9 +1,6 @@
 package com.cinema.client.network;
 
-/**
- * Cấu hình chiến lược tự động kết nối lại với độ trễ tăng dần theo cấp số nhân
- * (Exponential Backoff: 1s, 2s, 4s, ... - mục 2.3).
- */
+/** Cấu hình chiến lược tự động kết nối lại với độ trễ tăng dần theo cấp số nhân (Exponential Backoff: 1s, 2s, 4s, ... - mục 2.3). */
 public record ReconnectConfig(
         boolean enabled,
         int maxAttempts,

@@ -10,9 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Phản hồi từ Server khi giữ ghế thành công, kèm thời hạn hết giữ và tổng tiền dự kiến.
- */
+/** Phản hồi từ Server khi giữ ghế thành công, kèm thời hạn hết giữ và tổng tiền dự kiến. */
 public class HoldSeatResponse implements Serializable {
 
     @Serial

@@ -149,7 +149,7 @@ BEGIN
     WHERE ShowtimeId = 'ST-01' AND SeatId IN ('C4', 'C5');
 
     INSERT INTO dbo.Bookings (BookingId, UserId, ShowtimeId, SeatIds, HeldByClientId, TotalAmount, PaymentMethod, Status, CreatedAt, PaidAt)
-    VALUES ('BK-DEMO-01', 'USR-01', 'ST-01', 'C4,C5', 'CLI-SEED-01', 225000, 'MOCK', 'PAID', SYSUTCDATETIME(), SYSUTCDATETIME());
+    VALUES ('BK-DEMO-01', 'USR-01', 'ST-01', 'C4,C5', 'CLI-SEED-01', 225000, 'PAYOS', 'PAID', SYSUTCDATETIME(), SYSUTCDATETIME());
 
     INSERT INTO dbo.Tickets (TicketCode, BookingId, ShowtimeId, SeatId, FinalPrice, QrContent)
     VALUES
@@ -157,7 +157,7 @@ BEGIN
         ('TK-DEMO-01B', 'BK-DEMO-01', 'ST-01', 'C5', 112500, 'CINEMA|TK-DEMO-01B|BK-DEMO-01|ST-01|C5');
 
     INSERT INTO dbo.Payments (BookingId, PaymentMethod, TransactionCode, Amount, Status, RawResponse)
-    VALUES ('BK-DEMO-01', 'MOCK', 'MOCK-BK-DEMO-01', 225000, 'SUCCESS', 'SEEDED_DEMO_PAYMENT');
+    VALUES ('BK-DEMO-01', 'PAYOS', 'PAYOS-DEMO-01', 225000, 'SUCCESS', 'SEEDED_DEMO_PAYMENT');
 END;
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Bookings WHERE BookingId = 'BK-DEMO-02')
@@ -167,7 +167,7 @@ BEGIN
     WHERE ShowtimeId = 'ST-05' AND SeatId IN ('B3', 'B4');
 
     INSERT INTO dbo.Bookings (BookingId, UserId, ShowtimeId, SeatIds, HeldByClientId, TotalAmount, PaymentMethod, Status, CreatedAt, PaidAt)
-    VALUES ('BK-DEMO-02', 'USR-DEMO1', 'ST-05', 'B3,B4', 'CLI-SEED-02', 170000, 'VNPAY', 'PAID', SYSUTCDATETIME(), SYSUTCDATETIME());
+    VALUES ('BK-DEMO-02', 'USR-DEMO1', 'ST-05', 'B3,B4', 'CLI-SEED-02', 170000, 'PAYOS', 'PAID', SYSUTCDATETIME(), SYSUTCDATETIME());
 
     INSERT INTO dbo.Tickets (TicketCode, BookingId, ShowtimeId, SeatId, FinalPrice, QrContent)
     VALUES
@@ -175,12 +175,12 @@ BEGIN
         ('TK-DEMO-02B', 'BK-DEMO-02', 'ST-05', 'B4', 85000, 'CINEMA|TK-DEMO-02B|BK-DEMO-02|ST-05|B4');
 
     INSERT INTO dbo.Payments (BookingId, PaymentMethod, TransactionCode, Amount, Status, RawResponse)
-    VALUES ('BK-DEMO-02', 'VNPAY', 'VNP-DEMO-998877', 170000, 'SUCCESS', 'SEEDED_VNPAY_SAMPLE');
+    VALUES ('BK-DEMO-02', 'PAYOS', 'PAYOS-DEMO-02', 170000, 'SUCCESS', 'SEEDED_DEMO_PAYMENT');
 END;
 GO
 
 -- 7. Kiểm tra lại số lượng bản ghi của toàn bộ 8 bảng
-SELECT 'Users'         AS TableName, COUNT(*) AS RowCount FROM dbo.Users
+SELECT 'Users'         AS TableName, COUNT(*) AS [RowCount] FROM dbo.Users
 UNION ALL SELECT 'Movies',        COUNT(*) FROM dbo.Movies
 UNION ALL SELECT 'CinemaRooms',   COUNT(*) FROM dbo.CinemaRooms
 UNION ALL SELECT 'Showtimes',     COUNT(*) FROM dbo.Showtimes

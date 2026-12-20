@@ -4,9 +4,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.Objects;
 
-/**
- * Thông tin phim đang chiếu tại rạp.
- */
+/** Thông tin phim đang chiếu tại rạp. */
 public class Movie implements Serializable {
 
     @Serial

@@ -8,16 +8,14 @@ import com.cinema.shared.exception.InvalidBookingException;
 import com.cinema.shared.model.User;
 import com.cinema.shared.protocol.dto.LoginRequest;
 import com.cinema.shared.protocol.dto.RegisterRequest;
+import com.cinema.shared.protocol.dto.ResetPasswordRequest;
 
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Xử lý nghiệp vụ đăng ký và đăng nhập tài khoản khách hàng,
- * kèm giới hạn số lần đăng nhập sai theo email và IP (TB-06).
- */
+/** Xử lý nghiệp vụ đăng ký và đăng nhập tài khoản khách hàng, kèm giới hạn số lần đăng nhập sai theo email và IP (TB-06). */
 public class AuthService {
 
     private static final int DEFAULT_MAX_FAILED_ATTEMPTS = 5;
@@ -34,6 +32,7 @@ public class AuthService {
     private final int maxFailedAttempts;
     private final long lockoutSeconds;
     private final ConcurrentHashMap<String, AttemptState> loginAttempts = new ConcurrentHashMap<>();
+    private volatile PasswordResetService passwordResetService;
 
     public AuthService(UserRepository userRepository, PasswordHasher passwordHasher) {
         this(userRepository, passwordHasher, DEFAULT_MAX_FAILED_ATTEMPTS, DEFAULT_LOCKOUT_SECONDS);
@@ -114,6 +113,27 @@ public class AuthService {
         } catch (SQLException e) {
             throw new CinemaException(ErrorCode.SERVER_ERROR, "Lỗi CSDL khi đăng nhập", e);
         }
+    }
+
+    public void setPasswordResetService(PasswordResetService passwordResetService) {
+        this.passwordResetService = passwordResetService;
+    }
+
+    public String requestPasswordReset(String email, String clientIp) throws CinemaException {
+        return requireResetService().requestOtp(email, clientIp);
+    }
+
+    public void resetPassword(ResetPasswordRequest req) throws CinemaException {
+        String email = requireResetService().resetPassword(req);
+        loginAttempts.remove("email:" + email);
+    }
+
+    private PasswordResetService requireResetService() throws CinemaException {
+        PasswordResetService service = passwordResetService;
+        if (service == null) {
+            throw new CinemaException(ErrorCode.SERVER_ERROR, "Server chưa bật chức năng quên mật khẩu");
+        }
+        return service;
     }
 
     private void ensureNotLocked(String key, Instant now) throws AuthException {

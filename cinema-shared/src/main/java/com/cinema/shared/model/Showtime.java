@@ -6,9 +6,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Objects;
 
-/**
- * Suất chiếu cụ thể của một phim tại một phòng chiếu ở một khung giờ nhất định.
- */
+/** Suất chiếu cụ thể của một phim tại một phòng chiếu ở một khung giờ nhất định. */
 public class Showtime implements Serializable {
 
     @Serial

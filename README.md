@@ -11,7 +11,7 @@ Dự án được chia thành 3 module Maven trong [pom.xml](pom.xml):
 ### 1.1. Module `cinema-shared` (`com.cinema.shared`)
 Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng chung (`implements Serializable`, `serialVersionUID = 1L`, không phụ thuộc thư viện ngoài):
 * **`enums/`**:
-  * `MessageType`: `REGISTER`, `LOGIN`, `LOGOUT`, `RESUME_SESSION`, `GET_MOVIES`, `GET_SHOWTIMES`, `GET_SEATS`, `HOLD_SEATS`, `RELEASE_SEATS`, `INIT_PAYMENT`, `CONFIRM_PAYMENT`, `CHECK_PAYMENT_STATUS`, `CANCEL_BOOKING`, `WELCOME`, `SEAT_UPDATED`, `BOOKING_COMPLETED`, `PING`, `PONG`, `DISCONNECT`.
+  * `MessageType`: `REGISTER`, `LOGIN`, `LOGOUT`, `RESUME_SESSION`, `FORGOT_PASSWORD`, `RESET_PASSWORD`, `GET_MOVIES`, `GET_SHOWTIMES`, `GET_SEATS`, `HOLD_SEATS`, `RELEASE_SEATS`, `INIT_PAYMENT`, `CONFIRM_PAYMENT`, `CHECK_PAYMENT_STATUS`, `CANCEL_BOOKING`, `WELCOME`, `SEAT_UPDATED`, `BOOKING_COMPLETED`, `PING`, `PONG`, `DISCONNECT`.
   * `SeatStatus`: `AVAILABLE`, `HOLDING`, `BOOKED`.
   * `SeatType`: `STANDARD` (x1.0), `VIP` (x1.25), `COUPLE` (x2.0).
   * `BookingStatus`: `PENDING_PAYMENT`, `PAID`, `PAID_EXPIRED`, `CANCELLED`, `EXPIRED`, `FAILED`.
@@ -28,7 +28,7 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
   * `ServerApplication`: điểm vào `main`, lắp ráp toàn bộ hệ thống và shutdown hook, dùng SLF4J logging.
   * `AppConfig`: nạp `application.properties` kết hợp `.env` qua `dotenv-java` (tự tìm ở thư mục gốc hoặc `cinema-server/.env`), cấu hình payOS (`PAYOS_*`, `payment.payos.poll.seconds`), `seat.max.per.hold`, `security.require.auth.for.booking`, `MOMO_RETURN_URL` / `MOMO_IPN_URL`, mặc định `db.trustServerCertificate=false` trong code.
   * `DatabaseManager`: quản lý HikariCP Connection Pool tới SQL Server và chuẩn hóa thời gian UTC (`DATETIME2`).
-  * Script DB: `cinema_booking_db.sql` (khởi tạo `CinemaBookingDB` gồm 8 bảng + dữ liệu mẫu tự sinh 128 ghế), `migration_user_auth.sql` và `migration_bookings_high_fixes.sql`.
+  * Script DB: `cinema_booking_db.sql` (khởi tạo `CinemaBookingDB` gồm 8 bảng + dữ liệu mẫu tự sinh 128 ghế), `migration_user_auth.sql`, `migration_bookings_high_fixes.sql` và `migration_payos.sql` (cho phép PaymentMethod `PAYOS`; chạy theo đúng thứ tự này, sau cùng là `seed_more_demo_data.sql` nếu cần dữ liệu mẫu).
 * **Tầng Truy vấn SQL Server (`repository/`)**:
   * `UserRepository`, `MovieRepository`, `ShowtimeRepository` (có `existsById`), `SeatRepository` (cập nhật giữ ghế *All-or-Nothing* trong Transaction, sắp xếp mã ghế chống deadlock DB, đếm ghế đang giữ, gia hạn giữ ghế, thu hồi theo từng suất chiếu), `BookingRepository` (lưu đơn `SeatIds` + `HeldByClientId` để khôi phục khi restart, xuất vé + QR content, `PAID_EXPIRED`, thống kê doanh thu).
 * **Lõi Mạng & Đồng bộ (`network/`, `service/`)**:
@@ -253,3 +253,35 @@ sequenceDiagram
    ```
 4. Chạy `ServerApplication` trước, sau đó chạy **`ClientGuiApplication`** (giao diện Swing + FlatLaf) hoặc `ClientApplication` (console tương tác). Không cần truyền IP nếu cùng mạng LAN/cùng máy — Client tự quét UDP cổng `8889` để lấy IP/cổng/TLS của Server.
    * *(Lưu ý khi demo 2 máy qua Wi-Fi/LAN)*: mở phép thông cổng **TCP `8888`** và **UDP `8889`** trên Windows Defender Firewall của máy chạy Server; nếu bật `verify.hostname=true`, chạy lại [generate-tls-certs.ps1](scripts/generate-tls-certs.ps1) với `-HostIp <IP_LAN_MAY_SERVER>`.
+
+### 5.1. Chạy nhiều máy trong LAN: 1 máy Server, các máy khác chạy Client
+**Máy chạy Server** (máy có SQL Server, file `.env` và `certs/`):
+1. Build: `mvn -o install`. Lệnh này sinh `cinema-*/target/<module>.jar` (manifest có sẵn `Main-Class` và `Class-Path`) kèm thư mục `target/lib/`.
+2. Mở tường lửa một lần, bằng PowerShell **Run as administrator**:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\mo-tuong-lua-server.ps1
+   ```
+   Script mở TCP `8888` và UDP `8889`, chỉ nhận kết nối từ cùng mạng con (`LocalSubnet`). Muốn gỡ thì chạy lại với `-Remove`.
+3. Chạy Server: `powershell -ExecutionPolicy Bypass -File scripts\chay-server.ps1` (thêm `-Headless` nếu không cần Dashboard). Script in ra các IP LAN của máy để báo cho máy Client.
+4. Đóng gói Client: `powershell -ExecutionPolicy Bypass -File scripts\dong-goi-client.ps1`. Script tạo `dist\CinemaClient\` (~60 MB), trong đó có sẵn Java thu gọn tạo bằng `jlink`, nên **máy Client không cần cài Java**. Thêm `-NoRuntime` nếu máy Client đã có Java 24+.
+
+**Máy Client:** chép cả thư mục `CinemaClient` (qua USB hoặc thư mục chia sẻ) vào một **đường dẫn không dấu**, ví dụ `C:\CinemaClient`. Java trên Windows không chạy được trong thư mục có dấu tiếng Việt; khi đó `Chay-Client.bat` sẽ tự báo lỗi. Bấm đúp `Chay-Client.bat`, rồi ở màn hình đăng nhập bấm **"Tìm Server trong LAN (UDP)"**. Nếu không thấy Server, gõ IP của máy Server vào ô Host, cổng `8888`.
+
+*Không kết nối được?* Kiểm tra lần lượt:
+* Hai máy phải cùng một mạng Wi-Fi/LAN (cùng dải IP, ví dụ `192.168.1.x`).
+* Đã chạy script mở tường lửa trên máy Server chưa.
+* VPN (ví dụ Proton VPN) có thể chặn mạng LAN: hãy tắt VPN hoặc bật tùy chọn *Allow LAN connections*.
+* Một số Wi-Fi công cộng hoặc Wi-Fi khách bật *AP/Client isolation*, khiến các máy không thấy nhau.
+
+### 5.2. Quên mật khẩu (mã OTP qua email)
+
+Ở màn hình đăng nhập, bấm **"Quên mật khẩu?"**:
+1. Nhập email đã đăng ký rồi bấm **Gửi mã OTP**. Client gửi lệnh `FORGOT_PASSWORD` qua kết nối TLS; Server tạo mã 6 số và gửi vào email bằng SMTP (dùng chung cấu hình `SMTP_*` trong `.env` với vé điện tử).
+2. Nhập mã OTP và mật khẩu mới, bấm **Đặt lại mật khẩu**. Client gửi `RESET_PASSWORD`; Server kiểm tra mã rồi lưu mật khẩu mới (băm PBKDF2).
+
+Quy tắc an toàn (`PasswordResetService`):
+* Mã có hạn 5 phút, chỉ dùng được 1 lần, Server chỉ giữ bản băm SHA-256 của mã trong bộ nhớ.
+* Nhập sai 5 lần thì mã bị hủy. Mỗi email phải chờ 60 giây mới xin được mã mới; mỗi IP xin tối đa 10 lần/giờ.
+* Email có tài khoản hay không, Server đều trả cùng một câu và gửi mail ở luồng nền, nên không dò được email nào đã đăng ký.
+* Nhật ký Server và Dashboard không bao giờ ghi mã OTP hay mật khẩu.
+* Nếu chưa điền `SMTP_USERNAME` / `SMTP_APP_PASSWORD` (Gmail cần *App Password*), Server báo rõ cho người dùng là chưa cấu hình gửi email.

@@ -23,10 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Bộ quản lý vé trung tâm — xử lý đồng bộ hóa (Synchronization) theo từng suất chiếu
- * để ngăn chặn Race Condition khi nhiều Client cùng đặt một ghế tại cùng thời điểm.
- */
+/** Bộ quản lý vé trung tâm — xử lý đồng bộ hóa (Synchronization) theo từng suất chiếu để ngăn chặn Race Condition khi nhiều Client cùng đặt một ghế tại cùng thời điểm. */
 public class TicketManager {
 
     private static final Logger log = LoggerFactory.getLogger(TicketManager.class);
@@ -43,14 +40,10 @@ public class TicketManager {
     private final int maxSeatsPerHold;
     private volatile SeatLifecycleListener lifecycleListener;
 
-    /**
-     * Khóa riêng cho từng showtimeId giúp suất chiếu khác nhau không bị chặn lẫn nhau.
-     */
+    /** Khóa riêng cho từng showtimeId giúp suất chiếu khác nhau không bị chặn lẫn nhau. */
     private final ConcurrentHashMap<String, Object> showtimeLocks = new ConcurrentHashMap<>();
 
-    /**
-     * Theo dõi các suất chiếu mà mỗi Client từng giữ ghế để dọn sạch nhanh khi mất kết nối.
-     */
+    /** Theo dõi các suất chiếu mà mỗi Client từng giữ ghế để dọn sạch nhanh khi mất kết nối. */
     private final ConcurrentHashMap<String, Set<String>> clientHeldShowtimes = new ConcurrentHashMap<>();
 
     public TicketManager(MovieRepository movieRepository,
@@ -124,9 +117,7 @@ public class TicketManager {
         }
     }
 
-    /**
-     * Giữ ghế đồng bộ tuyệt đối (All-or-Nothing) theo khóa của từng suất chiếu.
-     */
+    /** Giữ ghế đồng bộ tuyệt đối (All-or-Nothing) theo khóa của từng suất chiếu. */
     public HoldSeatResponse holdSeats(String showtimeId, List<String> seatIds, String clientId)
             throws CinemaException {
         validateSeatRequest(showtimeId, seatIds, clientId);
@@ -136,11 +127,7 @@ public class TicketManager {
             throw new InvalidBookingException("Chỉ được giữ tối đa " + maxSeatsPerHold + " ghế mỗi lần");
         }
 
-        try {
-            ensureShowtimeExists(showtimeId);
-        } catch (SQLException e) {
-            throw new CinemaException(ErrorCode.SERVER_ERROR, "Lỗi CSDL khi kiểm tra suất chiếu", e);
-        }
+        ensureShowtimeBookable(showtimeId);
 
         Instant expiresAt = Instant.now().plusSeconds(holdDurationSeconds);
         List<Seat> heldSeats;
@@ -164,6 +151,8 @@ public class TicketManager {
 
         // Broadcast bên ngoài khối synchronized để tránh giữ lock khi gửi qua mạng
         sessionRegistry.broadcastSeatUpdate(showtimeId, heldSeats);
+        monitor().ifPresent(m -> m.onSeatsHeld(clientId, showtimeId,
+                heldSeats.stream().map(Seat::getSeatId).toList(), expiresAt));
 
         BigDecimal totalAmount = heldSeats.stream()
                 .map(Seat::getPrice)
@@ -173,9 +162,7 @@ public class TicketManager {
         return new HoldSeatResponse(showtimeId, seatCopies, expiresAt, totalAmount);
     }
 
-    /**
-     * Nhả một hoặc nhiều ghế do chính clientId đang giữ.
-     */
+    /** Nhả một hoặc nhiều ghế do chính clientId đang giữ. */
     public boolean releaseSeats(String showtimeId, List<String> seatIds, String clientId)
             throws CinemaException {
         validateSeatRequest(showtimeId, seatIds, clientId);
@@ -196,6 +183,8 @@ public class TicketManager {
 
         if (!releasedSeats.isEmpty()) {
             sessionRegistry.broadcastSeatUpdate(showtimeId, releasedSeats);
+            monitor().ifPresent(m -> m.onSeatsReleased(clientId, showtimeId,
+                    releasedSeats.stream().map(Seat::getSeatId).toList()));
             // TB-04: Cập nhật đơn PENDING_PAYMENT tương ứng khi nhả ghế thủ công
             if (lifecycleListener != null) {
                 lifecycleListener.onSeatsReleased(showtimeId, releasedSeats, false);
@@ -205,13 +194,12 @@ public class TicketManager {
         return false;
     }
 
-    /**
-     * Giải phóng toàn bộ ghế đang giữ của một Client khi ngắt kết nối đột ngột (xử lý từng suất chiếu, không đệ quy).
-     */
+    /** Giải phóng toàn bộ ghế đang giữ của một Client khi ngắt kết nối đột ngột (xử lý từng suất chiếu, không đệ quy). */
     public void releaseAllSeatsForClient(String clientId) {
         if (clientId == null || clientId.isBlank()) {
             return;
         }
+        monitor().ifPresent(m -> m.onAllSeatsReleased(clientId, "đăng xuất / ngắt kết nối"));
         Set<String> touchedShowtimes = clientHeldShowtimes.remove(clientId);
         try {
             if (touchedShowtimes != null && !touchedShowtimes.isEmpty()) {
@@ -233,12 +221,11 @@ public class TicketManager {
         }
     }
 
-    /**
-     * Quét và trả lại các ghế giữ quá hạn TTL theo từng suất chiếu riêng biệt (TB-01: không khóa toàn rạp, không đệ quy).
-     */
+    /** Quét và trả lại các ghế giữ quá hạn TTL theo từng suất chiếu riêng biệt (TB-01: không khóa toàn rạp, không đệ quy). */
     public int releaseExpiredHolds() {
         try {
             Instant now = Instant.now();
+            monitor().ifPresent(m -> m.expireHolds(now));
             List<String> expiredShowtimes = seatRepository.findShowtimeIdsWithExpiredHolds(now);
             int totalReleased = 0;
 
@@ -281,6 +268,22 @@ public class TicketManager {
         sessionRegistry.broadcastSeatUpdate(showtimeId, seats);
         if (lifecycleListener != null) {
             lifecycleListener.onSeatsReleased(showtimeId, seats, expired);
+        }
+    }
+
+    private java.util.Optional<com.cinema.server.monitor.ClientActivityMonitor> monitor() {
+        return java.util.Optional.ofNullable(sessionRegistry).map(ClientSessionRegistry::getActivityMonitor);
+    }
+
+    public void ensureShowtimeBookable(String showtimeId) throws CinemaException {
+        try {
+            ensureShowtimeExists(showtimeId);
+            if (showtimeRepository.hasStarted(showtimeId)) {
+                throw new InvalidBookingException(ErrorCode.BOOKING_INVALID_STATE,
+                        "Suất chiếu " + showtimeId + " đã bắt đầu, không thể đặt vé nữa");
+            }
+        } catch (SQLException e) {
+            throw new CinemaException(ErrorCode.SERVER_ERROR, "Lỗi CSDL khi kiểm tra suất chiếu", e);
         }
     }
 

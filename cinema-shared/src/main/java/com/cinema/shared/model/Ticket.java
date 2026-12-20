@@ -9,9 +9,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Objects;
 
-/**
- * Vé xem phim điện tử đã được phát hành sau khi thanh toán thành công.
- */
+/** Vé xem phim điện tử đã được phát hành sau khi thanh toán thành công. */
 public class Ticket implements Serializable {
 
     @Serial

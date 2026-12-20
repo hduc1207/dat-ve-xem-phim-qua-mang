@@ -1,6 +1,8 @@
 package com.cinema.server.service;
 
 import com.cinema.server.integration.payment.PaymentGateway;
+import com.cinema.server.monitor.ClientActivityMonitor;
+import com.cinema.server.monitor.ClientActivityMonitor.PaymentStage;
 import com.cinema.server.network.ClientHandler;
 import com.cinema.server.network.ClientSessionRegistry;
 import com.cinema.server.repository.BookingRepository;
@@ -33,11 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Điều phối nghiệp vụ đặt vé:
- * khởi tạo cổng thanh toán, đồng bộ thời hạn giữ ghế, chốt vé BOOKED dưới khóa showtimeLock
- * với idempotency chống callback trùng lặp, đối chiếu số tiền và khôi phục đơn từ SQL Server.
- */
+/** Điều phối nghiệp vụ đặt vé: khởi tạo cổng thanh toán, đồng bộ thời hạn giữ ghế, chốt vé BOOKED dưới khóa showtimeLock với idempotency chống callback trùng lặp, đối chiếu số tiền và khôi phục đơn từ SQL Server. */
 public class BookingService implements ClientHandler.BookingCommandDelegate, TicketManager.SeatLifecycleListener {
 
     private static final Logger log = LoggerFactory.getLogger(BookingService.class);
@@ -58,6 +56,13 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     ) {
     }
 
+    private record AbandonedPayment(PendingBookingContext context, Instant watchUntil, boolean linkCancelled) {
+    }
+
+    private static final long LATE_PAYMENT_GRACE_SECONDS = 120;
+
+    static final long PAYMENT_CONFIRM_MARGIN_SECONDS = 60;
+
     private record CompletedBookingCacheEntry(
             BookingResultResponse response,
             String userId,
@@ -72,6 +77,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     private final NotificationDispatcher notificationDispatcher;
 
     private final ConcurrentHashMap<String, PendingBookingContext> pendingBookings = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AbandonedPayment> abandonedPayments = new ConcurrentHashMap<>();
     private final Map<String, CompletedBookingCacheEntry> completedBookings = Collections.synchronizedMap(
             new LinkedHashMap<>(256, 0.75f, true) {
                 @Override
@@ -118,8 +124,11 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
             return existing;
         }
 
+        ticketManager.ensureShowtimeBookable(showtimeId);
+
         Instant now = Instant.now();
-        Instant extendedExpiry = now.plusSeconds(ticketManager.getHoldDurationSeconds());
+        Instant linkExpiresAt = now.plusSeconds(ticketManager.getHoldDurationSeconds());
+        Instant seatHoldUntil = linkExpiresAt.plusSeconds(PAYMENT_CONFIRM_MARGIN_SECONDS);
 
         BookingRepository.PendingBookingRecord pendingRecord;
         synchronized (ticketManager.getShowtimeLock(showtimeId)) {
@@ -131,7 +140,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                         request.getCustomer(),
                         method,
                         now,
-                        extendedExpiry
+                        seatHoldUntil
                 );
             } catch (SQLException e) {
                 log.error("Lỗi CSDL khi khởi tạo đơn đặt vé (showtimeId={}, clientId={}): {}",
@@ -150,13 +159,18 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                         pendingRecord.bookingId(),
                         pendingRecord.totalAmount(),
                         "Thanh toan ve xem phim " + pendingRecord.bookingId(),
-                        "127.0.0.1"
+                        "127.0.0.1",
+                        linkExpiresAt
                 );
                 paymentUrl = created.paymentUrl();
                 qrData = created.qrData();
             } catch (CinemaException ex) {
                 markBookingStatusQuietly(pendingRecord.bookingId(), BookingStatus.FAILED, ex.getMessage());
                 throw ex;
+            } catch (RuntimeException ex) {
+                log.error("Lỗi bất ngờ khi tạo link thanh toán cho đơn {}", pendingRecord.bookingId(), ex);
+                markBookingStatusQuietly(pendingRecord.bookingId(), BookingStatus.FAILED, "UNEXPECTED_ERROR");
+                throw new CinemaException(ErrorCode.PAYMENT_FAILED, "Không tạo được link thanh toán, vui lòng thử lại", ex);
             }
         }
 
@@ -173,11 +187,16 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 request.getCustomer(),
                 method,
                 pendingRecord.totalAmount(),
-                pendingRecord.holdExpiresAt(),
+                linkExpiresAt,
                 paymentUrl,
                 qrData
         );
         pendingBookings.put(pendingRecord.bookingId(), context);
+        monitor().ifPresent(m -> {
+            m.onHoldExtended(clientId, showtimeId, seatIds, pendingRecord.holdExpiresAt());
+            m.onPayment(clientId, pendingRecord.bookingId(), pendingRecord.totalAmount(), PaymentStage.PENDING,
+                    "tạo mã VietQR payOS cho ghế " + String.join(", ", seatIds));
+        });
 
         return new PaymentInitResponse(
                 pendingRecord.bookingId(),
@@ -185,16 +204,11 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 paymentUrl,
                 qrData,
                 pendingRecord.totalAmount(),
-                pendingRecord.holdExpiresAt()
+                linkExpiresAt
         );
     }
 
-    /**
-     * Sửa lỗi #1: tìm đơn đang chờ thanh toán của chính client này có dùng các ghế được yêu cầu.
-     * - Trùng đúng bộ ghế + cùng phương thức  -> trả lại đơn cũ (không tạo đơn mới, KHÔNG gia hạn giữ ghế).
-     * - Chỉ trùng một phần / khác phương thức -> từ chối, yêu cầu hủy đơn cũ trước.
-     * Nhờ vậy client không thể gọi INIT_PAYMENT liên tục để giữ ghế vô thời hạn.
-     */
+    /** Sửa lỗi #1: tìm đơn đang chờ thanh toán của chính client này có dùng các ghế được yêu cầu. */
     private PaymentInitResponse findExistingPendingForSeats(String clientId, String showtimeId,
                                                             List<String> seatIds, PaymentMethod method)
             throws InvalidBookingException {
@@ -221,9 +235,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         return null;
     }
 
-    /**
-     * Xử lý kết quả thanh toán từ payOS (webhook có chữ ký, hoặc kết quả Server tự hỏi định kỳ).
-     */
+    /** Xử lý kết quả thanh toán từ payOS (webhook có chữ ký, hoặc kết quả Server tự hỏi định kỳ). */
     public void handlePaymentCallback(PaymentMethod method,
                                       PaymentGateway.PaymentCallbackResult callbackResult,
                                       String rawPayload) throws CinemaException {
@@ -254,7 +266,9 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
             if (persisted != null && persisted.status() == BookingStatus.PAID && callbackResult.success()) {
                 return;
             }
-            if (persisted != null && persisted.status() == BookingStatus.EXPIRED && callbackResult.success()) {
+            if (persisted != null && callbackResult.success()
+                    && (persisted.status() == BookingStatus.EXPIRED || persisted.status() == BookingStatus.CANCELLED)) {
+                abandonedPayments.remove(bookingId);
                 handleExpiredPaidExternal(bookingId, persisted.totalAmount(), callbackResult, rawPayload);
                 return;
             }
@@ -268,22 +282,26 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                     "Phương thức callback (" + method + ") không khớp với đơn hàng (" + context.paymentMethod() + ")");
         }
 
-        // C-06: Đối chiếu số tiền trong callback với tổng tiền đơn hàng
-        if (callbackResult.success() && callbackResult.paidAmount() != null
-                && callbackResult.paidAmount().compareTo(context.totalAmount()) != 0) {
-            log.warn("Phát hiện lệch số tiền callback đơn {}: expected={}, actual={}",
-                    bookingId, context.totalAmount(), callbackResult.paidAmount());
-            if (pendingBookings.remove(bookingId, context)) {
-                markBookingStatusQuietly(bookingId, BookingStatus.FAILED, "AMOUNT_MISMATCH");
-                ticketManager.releaseSeats(context.showtimeId(), context.seatIds(), context.clientId());
+        if (callbackResult.success() && callbackResult.paidAmount() != null) {
+            int cmp = callbackResult.paidAmount().compareTo(context.totalAmount());
+            if (cmp < 0) {
+                log.warn("Đơn {} mới nhận {}/{} -> chờ khách chuyển đủ",
+                        bookingId, callbackResult.paidAmount(), context.totalAmount());
+                notifyPayment(context, PaymentStage.PENDING,
+                        "mới nhận " + callbackResult.paidAmount().toPlainString() + "/" + context.totalAmount().toPlainString());
+                throw new CinemaException(ErrorCode.PAYMENT_FAILED, "Số tiền đã nhận chưa đủ giá trị đơn hàng");
             }
-            throw new CinemaException(ErrorCode.PAYMENT_FAILED, "Số tiền thanh toán không khớp với giá trị đơn hàng");
+            if (cmp > 0) {
+                log.warn("Đơn {} nhận DƯ tiền: cần {}, đã nhận {} -> cần hoàn lại phần dư",
+                        bookingId, context.totalAmount(), callbackResult.paidAmount());
+            }
         }
 
         // Chỉ khi chữ ký HỢP LỆ và đúng phương thức mà cổng thanh toán báo thất bại -> mới hủy đơn & nhả ghế
         if (!callbackResult.success()) {
             if (pendingBookings.remove(bookingId, context)) {
                 markBookingStatusQuietly(bookingId, BookingStatus.FAILED, callbackResult.message());
+                notifyPayment(context, PaymentStage.CANCELLED, callbackResult.message() + ", ghế được nhả");
                 ticketManager.releaseSeats(context.showtimeId(), context.seatIds(), context.clientId());
             }
             throw new CinemaException(ErrorCode.PAYMENT_FAILED, callbackResult.message());
@@ -304,9 +322,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         return completeBookingInternal(bookingId, transactionCode, rawResponse, false);
     }
 
-    /**
-     * Hàm chốt vé: gọi khi cổng thanh toán (payOS) xác nhận đã nhận đủ tiền.
-     */
+    /** Hàm chốt vé: gọi khi cổng thanh toán (payOS) xác nhận đã nhận đủ tiền. */
     public BookingResultResponse completeBookingInternal(String bookingId,
                                                          String transactionCode,
                                                          String rawResponse,
@@ -343,6 +359,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 if (fromExternalPayment) {
                     // C-04: Khách đã trả tiền nhưng ghế hết hạn -> ghi nhận PAID_EXPIRED để hoàn tiền
                     markBookingPaidExpiredQuietly(bookingId, transactionCode, rawResponse);
+                    notifyPayment(context, PaymentStage.PAID_EXPIRED, "khách đã trả tiền nhưng ghế đã hết hạn giữ");
                     throw new SeatHoldExpiredException(
                             "Thanh toán đã được ghi nhận nhưng ghế hết hạn giữ (PAID_EXPIRED). Vui lòng liên hệ hoàn tiền.",
                             ex.getAffectedSeatIds()
@@ -370,6 +387,9 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         }
 
         BookingResultResponse response = completedBookings.get(bookingId).response();
+        monitor().ifPresent(m -> m.onSeatsReleased(context.clientId(), context.showtimeId(), context.seatIds()));
+        notifyPayment(context, PaymentStage.PAID, "xuất " + result.tickets().size() + " vé, ghế "
+                + String.join(", ", context.seatIds()));
         sessionRegistry.broadcastSeatUpdate(context.showtimeId(), result.bookedSeats());
         if (notificationDispatcher != null) {
             notificationDispatcher.dispatchBookingConfirmation(context.customer(), response);
@@ -462,32 +482,128 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         }
         ensureBookingOwner(pending.userId(), pending.clientId(), userId, clientId);
 
-        pendingBookings.remove(bookingId);
-        markBookingStatusQuietly(bookingId, BookingStatus.CANCELLED, "CLIENT_CANCELLED");
         PaymentGateway gateway = paymentGateways.get(pending.paymentMethod());
         if (gateway != null) {
             gateway.cancelPayment(bookingId, "Khách hủy đơn trên ứng dụng");
+            if (isPaidAtGateway(gateway, bookingId, pending)) {
+                throw new InvalidBookingException(ErrorCode.BOOKING_INVALID_STATE,
+                        "Đơn " + bookingId + " đã được thanh toán nên không thể hủy. Vé đã được gửi về ứng dụng.");
+            }
         }
+
+        if (!pendingBookings.remove(bookingId, pending)) {
+            return !completedBookings.containsKey(bookingId);
+        }
+        markBookingStatusQuietly(bookingId, BookingStatus.CANCELLED, "CLIENT_CANCELLED");
+        notifyPayment(pending, PaymentStage.CANCELLED, "khách bấm hủy đơn");
+        watchForLatePayment(pending, true);
         // Ghế được giữ dưới clientId của phiên ĐÃ TẠO đơn (có thể khác phiên đang hủy)
         ticketManager.releaseSeats(pending.showtimeId(), pending.seatIds(), pending.clientId());
         return true;
     }
 
-    /**
-     * Hỏi cổng thanh toán trạng thái của MỌI đơn đang chờ. ServerApplication gọi hàm này định kỳ
-     * (mặc định 3 giây/lần) — đây là cách biết khách đã chuyển khoản mà KHÔNG cần webhook
-     * (webhook đòi Server có địa chỉ public trên Internet).
-     */
+    private boolean isPaidAtGateway(PaymentGateway gateway, String bookingId, PendingBookingContext pending) {
+        Optional<PaymentGateway.PaymentCallbackResult> result;
+        try {
+            result = gateway.queryPayment(bookingId);
+        } catch (CinemaException | RuntimeException e) {
+            log.warn("Không hỏi được trạng thái thanh toán đơn {} trước khi hủy: {}", bookingId, e.getMessage());
+            return false;
+        }
+        if (result.isEmpty() || !result.get().success()) {
+            return false;
+        }
+        try {
+            handlePaymentCallback(pending.paymentMethod(), result.get(), "CANCEL_CHECK:" + result.get().message());
+        } catch (CinemaException e) {
+            log.warn("Đơn {} đã được trả tiền nhưng chốt vé thất bại: {}", bookingId, e.getMessage());
+        }
+        return true;
+    }
+
+    private void watchForLatePayment(PendingBookingContext context, boolean linkAlreadyCancelled) {
+        if (!paymentGateways.containsKey(context.paymentMethod())) {
+            return;
+        }
+        Instant watchUntil = Instant.now()
+                .plusSeconds(ticketManager.getHoldDurationSeconds() + LATE_PAYMENT_GRACE_SECONDS);
+        abandonedPayments.put(context.bookingId(), new AbandonedPayment(context, watchUntil, linkAlreadyCancelled));
+    }
+
+    /** Hỏi cổng thanh toán trạng thái của MỌI đơn đang chờ. */
     public void pollPendingPayments() {
         for (PendingBookingContext ctx : List.copyOf(pendingBookings.values())) {
-            pollPayment(ctx);
+            try {
+                pollPayment(ctx);
+            } catch (RuntimeException e) {
+                log.error("Lỗi bất ngờ khi hỏi trạng thái đơn {}", ctx.bookingId(), e);
+            }
+        }
+        for (AbandonedPayment abandoned : List.copyOf(abandonedPayments.values())) {
+            try {
+                checkAbandonedPayment(abandoned);
+            } catch (RuntimeException e) {
+                log.error("Lỗi bất ngờ khi theo dõi đơn đã hủy {}", abandoned.context().bookingId(), e);
+            }
         }
     }
 
-    /**
-     * Hỏi trạng thái 1 đơn. Đã trả đủ -> chốt vé và push BOOKING_COMPLETED về Client;
-     * link bị hủy/hết hạn -> hủy đơn, nhả ghế. Vẫn chờ -> không làm gì.
-     */
+    public int getWatchedAbandonedCount() {
+        return abandonedPayments.size();
+    }
+
+    private void checkAbandonedPayment(AbandonedPayment abandoned) {
+        PendingBookingContext ctx = abandoned.context();
+        String bookingId = ctx.bookingId();
+        PaymentGateway gateway = paymentGateways.get(ctx.paymentMethod());
+        if (gateway == null) {
+            abandonedPayments.remove(bookingId);
+            return;
+        }
+        if (!abandoned.linkCancelled()) {
+            gateway.cancelPayment(bookingId, "Đơn đã bị hủy hoặc hết hạn giữ ghế");
+            abandonedPayments.replace(bookingId, abandoned,
+                    new AbandonedPayment(ctx, abandoned.watchUntil(), true));
+        }
+        Optional<PaymentGateway.PaymentCallbackResult> result;
+        try {
+            result = gateway.queryPayment(bookingId);
+        } catch (CinemaException e) {
+            log.warn("Không hỏi được trạng thái đơn đã hủy {}: {}", bookingId, e.getMessage());
+            result = Optional.empty();
+        }
+        if (result.isPresent() && result.get().success()) {
+            abandonedPayments.remove(bookingId);
+            markBookingPaidExpiredQuietly(bookingId, result.get().transactionCode(), "LATE_PAYMENT:" + result.get().message());
+            notifyPayment(ctx, PaymentStage.PAID_EXPIRED, "nhận tiền sau khi đơn đã bị hủy");
+            return;
+        }
+        if (result.isPresent() || Instant.now().isAfter(abandoned.watchUntil())) {
+            abandonedPayments.remove(bookingId);
+        }
+    }
+
+    public int restorePendingBookings() {
+        List<String> ids;
+        try {
+            ids = bookingRepository.findPendingBookingIds();
+        } catch (SQLException e) {
+            log.error("Không nạp được các đơn chờ thanh toán từ CSDL: {}", e.getMessage());
+            return 0;
+        }
+        int restored = 0;
+        for (String id : ids) {
+            if (findOrLoadPendingContext(id) != null) {
+                restored++;
+            }
+        }
+        if (restored > 0) {
+            log.info("Đã nạp lại {} đơn chờ thanh toán từ CSDL để tiếp tục theo dõi.", restored);
+        }
+        return restored;
+    }
+
+    /** Hỏi trạng thái 1 đơn. */
     private void pollPayment(PendingBookingContext ctx) {
         PaymentGateway gateway = paymentGateways.get(ctx.paymentMethod());
         if (gateway == null) {
@@ -495,9 +611,18 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         }
         try {
             Optional<PaymentGateway.PaymentCallbackResult> result = gateway.queryPayment(ctx.bookingId());
-            if (result.isPresent()) {
-                handlePaymentCallback(ctx.paymentMethod(), result.get(), "POLL:" + result.get().message());
+            if (result.isEmpty()) {
+                return;
             }
+            if (!result.get().success()) {
+                log.info("Đơn {}: {} -> hủy đơn và nhả ghế", ctx.bookingId(), result.get().message());
+                try {
+                    handlePaymentCallback(ctx.paymentMethod(), result.get(), "POLL:" + result.get().message());
+                } catch (CinemaException expected) {
+                }
+                return;
+            }
+            handlePaymentCallback(ctx.paymentMethod(), result.get(), "POLL:" + result.get().message());
         } catch (CinemaException e) {
             log.warn("Hỏi trạng thái thanh toán đơn {} thất bại: {}", ctx.bookingId(), e.getMessage());
         }
@@ -531,6 +656,9 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
             boolean overlaps = context.seatIds().stream().anyMatch(releasedSeatIds::contains);
             if (overlaps && pendingBookings.remove(context.bookingId(), context)) {
                 markBookingStatusQuietly(context.bookingId(), targetStatus, reason);
+                notifyPayment(context, expired ? PaymentStage.EXPIRED : PaymentStage.CANCELLED,
+                        expired ? "hết giờ giữ ghế" : "khách đăng xuất / mất kết nối");
+                watchForLatePayment(context, false);
             }
         }
     }
@@ -546,7 +674,8 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         }
         BookingRepository.PersistedBookingRecord persisted = loadPersistedBookingQuietly(bookingId);
         if (persisted == null || persisted.status() != BookingStatus.PENDING_PAYMENT
-                || persisted.seatIds().isEmpty() || persisted.heldByClientId() == null) {
+                || persisted.seatIds().isEmpty() || persisted.heldByClientId() == null
+                || persisted.paymentMethod() == null) {
             return null;
         }
         PendingBookingContext restored = new PendingBookingContext(
@@ -566,6 +695,14 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         return pendingBookings.get(bookingId);
     }
 
+    private Optional<ClientActivityMonitor> monitor() {
+        return Optional.ofNullable(sessionRegistry).map(ClientSessionRegistry::getActivityMonitor);
+    }
+
+    private void notifyPayment(PendingBookingContext ctx, PaymentStage stage, String detail) {
+        monitor().ifPresent(m -> m.onPayment(ctx.clientId(), ctx.bookingId(), ctx.totalAmount(), stage, detail));
+    }
+
     private BookingRepository.PersistedBookingRecord loadPersistedBookingQuietly(String bookingId) {
         try {
             return bookingRepository.findBookingSnapshot(bookingId);
@@ -579,7 +716,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                                           BigDecimal expectedAmount,
                                           PaymentGateway.PaymentCallbackResult callbackResult,
                                           String rawPayload) throws CinemaException {
-        if (callbackResult.paidAmount() != null && callbackResult.paidAmount().compareTo(expectedAmount) != 0) {
+        if (callbackResult.paidAmount() != null && callbackResult.paidAmount().compareTo(expectedAmount) < 0) {
             throw new CinemaException(ErrorCode.PAYMENT_FAILED, "Số tiền thanh toán không khớp với giá trị đơn hàng");
         }
         markBookingPaidExpiredQuietly(bookingId, callbackResult.transactionCode(), rawPayload);
@@ -590,8 +727,6 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     private void ensureBookingOwner(String ownerUserId, String ownerClientId,
                                     String callerUserId, String callerClientId) throws InvalidBookingException {
         // Sửa lỗi #2/#4: khi cả hai bên đều có userId thì CHỈ so theo userId (chủ thật của đơn).
-        //  - Người khác đăng nhập trên cùng kết nối (cùng clientId) không xem/hủy được đơn của người trước.
-        //  - Chủ đơn đăng nhập ở phiên/máy khác vẫn thao tác được với đơn của mình.
         if (ownerUserId != null && callerUserId != null) {
             if (!ownerUserId.equals(callerUserId)) {
                 throw new InvalidBookingException(ErrorCode.UNAUTHORIZED, "Bạn không có quyền với đơn đặt vé này");

@@ -4,12 +4,11 @@ import com.cinema.shared.enums.PaymentMethod;
 import com.cinema.shared.exception.CinemaException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 
-/**
- * Hợp đồng chung cho cổng thanh toán (hiện tại: payOS).
- */
+/** Hợp đồng chung cho cổng thanh toán (hiện tại: payOS). */
 public interface PaymentGateway {
 
     record PaymentCreationResult(String paymentUrl, String qrData, String transactionRef) {
@@ -29,12 +28,14 @@ public interface PaymentGateway {
     PaymentCreationResult createPayment(String bookingId, BigDecimal amount,
                                         String orderInfo, String clientIp) throws CinemaException;
 
+    default PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String orderInfo,
+                                                String clientIp, Instant linkExpiresAt) throws CinemaException {
+        return createPayment(bookingId, amount, orderInfo, clientIp);
+    }
+
     PaymentCallbackResult verifyCallback(Map<String, String> params);
 
-    /**
-     * Server chủ động hỏi cổng thanh toán trạng thái đơn.
-     * Rỗng = vẫn đang chờ; có giá trị = đã thanh toán (success) hoặc đã hủy/hết hạn.
-     */
+    /** Server chủ động hỏi cổng thanh toán trạng thái đơn. */
     default Optional<PaymentCallbackResult> queryPayment(String bookingId) throws CinemaException {
         return Optional.empty();
     }

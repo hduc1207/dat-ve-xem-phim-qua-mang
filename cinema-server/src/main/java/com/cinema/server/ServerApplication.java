@@ -17,6 +17,7 @@ import com.cinema.server.repository.SeatRepository;
 import com.cinema.server.repository.ShowtimeRepository;
 import com.cinema.server.repository.UserRepository;
 import com.cinema.server.service.AuthService;
+import com.cinema.server.service.PasswordResetService;
 import com.cinema.server.service.BookingService;
 import com.cinema.server.service.NotificationDispatcher;
 import com.cinema.server.service.PasswordHasher;
@@ -40,11 +41,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * Điểm khởi chạy chính (Entry Point) của ứng dụng Cinema Server.
- * Lắp ráp cấu hình, SQL Server pool, xác thực, đặt vé, cổng thanh toán,
- * Email/SMS và TCP Socket Server.
- */
+/** Điểm khởi chạy chính (Entry Point) của ứng dụng Cinema Server. */
 public class ServerApplication {
 
     static {
@@ -133,7 +130,12 @@ public class ServerApplication {
                         clientId, remoteAddress, sessionRegistry.getOnlineCount());
             }
         });
-        AuthService authService = new AuthService(userRepository, new PasswordHasher());
+        PasswordHasher passwordHasher = new PasswordHasher();
+        AuthService authService = new AuthService(userRepository, passwordHasher);
+        authService.setPasswordResetService(new PasswordResetService(userRepository, passwordHasher, emailService));
+        if (!emailService.isConfigured()) {
+            log.warn("Chưa cấu hình SMTP_USERNAME / SMTP_APP_PASSWORD -> chức năng quên mật khẩu sẽ báo lỗi cho khách.");
+        }
         TicketManager ticketManager = new TicketManager(
                 movieRepository,
                 showtimeRepository,
@@ -148,6 +150,7 @@ public class ServerApplication {
                 paymentGateways,
                 notificationDispatcher);
         ticketManager.setLifecycleListener(bookingService);
+        bookingService.restorePendingBookings();
 
         PaymentCallbackServer callbackServer = new PaymentCallbackServer(
                 config.getPaymentCallbackPort(),

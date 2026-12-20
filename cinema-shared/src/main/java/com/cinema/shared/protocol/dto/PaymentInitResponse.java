@@ -7,9 +7,7 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/**
- * Thông tin khởi tạo giao dịch thanh toán (URL hoặc dữ liệu QR) trả về cho Client.
- */
+/** Thông tin khởi tạo giao dịch thanh toán (URL hoặc dữ liệu QR) trả về cho Client. */
 public class PaymentInitResponse implements Serializable {
 
     @Serial

@@ -4,9 +4,7 @@ import com.cinema.shared.enums.ErrorCode;
 
 import java.io.Serial;
 
-/**
- * Ném ra khi yêu cầu gửi qua Socket quá thời gian chờ hoặc kết nối mạng bị gián đoạn.
- */
+/** Ném ra khi yêu cầu gửi qua Socket quá thời gian chờ hoặc kết nối mạng bị gián đoạn. */
 public class NetworkTimeoutException extends CinemaException {
 
     @Serial

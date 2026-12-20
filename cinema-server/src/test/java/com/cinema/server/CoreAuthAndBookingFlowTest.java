@@ -10,6 +10,7 @@ import com.cinema.server.repository.UserRepository;
 import com.cinema.server.service.AuthService;
 import com.cinema.server.service.BookingService;
 import com.cinema.server.service.PasswordHasher;
+import com.cinema.server.service.PasswordResetService;
 import com.cinema.server.service.TicketManager;
 import com.cinema.shared.enums.BookingStatus;
 import com.cinema.shared.enums.ErrorCode;
@@ -33,6 +34,7 @@ import com.cinema.shared.protocol.dto.HoldSeatResponse;
 import com.cinema.shared.protocol.dto.LoginRequest;
 import com.cinema.shared.protocol.dto.PaymentInitResponse;
 import com.cinema.shared.protocol.dto.RegisterRequest;
+import com.cinema.shared.protocol.dto.ResetPasswordRequest;
 import com.cinema.shared.protocol.dto.SeatUpdateEvent;
 import com.cinema.shared.protocol.dto.WelcomeEvent;
 import org.junit.jupiter.api.AfterEach;
@@ -59,18 +61,19 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử trọn vẹn luồng Core Backend & Protocol:
- * WELCOME -> REGISTER -> LOGIN -> GET_SEATS -> HOLD_SEATS -> INIT_PAYMENT (payOS) -> khách chuyển khoản
- * -> CHECK_PAYMENT_STATUS (Server hỏi payOS, chốt vé) -> Server Push.
- */
+/** Kiểm thử trọn vẹn luồng Core Backend & Protocol: WELCOME -> REGISTER -> LOGIN -> GET_SEATS -> HOLD_SEATS -> INIT_PAYMENT (payOS) -> khách chuyển khoản -> CHECK_PAYMENT_STATUS (Server hỏi payOS, chốt vé) -> Server Push. */
 class CoreAuthAndBookingFlowTest {
 
     private SocketServer server;
     private final FakePayOsGateway payOs = new FakePayOsGateway();
     private BookingService bookingService;
+    private InMemoryBookingRepo bookingRepo;
+    private TicketManager ticketManager;
+    private ClientSessionRegistry registry;
+    private final BlockingQueue<String> sentOtps = new LinkedBlockingQueue<>();
 
     @AfterEach
     void tearDown() {
@@ -84,11 +87,23 @@ class CoreAuthAndBookingFlowTest {
         InMemoryShowtimeRepo showtimeRepo = new InMemoryShowtimeRepo();
         InMemorySeatRepo seatRepo = new InMemorySeatRepo();
         InMemoryUserRepo userRepo = new InMemoryUserRepo();
-        InMemoryBookingRepo bookingRepo = new InMemoryBookingRepo(seatRepo);
+        bookingRepo = new InMemoryBookingRepo(seatRepo);
 
-        ClientSessionRegistry registry = new ClientSessionRegistry();
+        registry = new ClientSessionRegistry();
         AuthService authService = new AuthService(userRepo, new PasswordHasher());
-        TicketManager ticketManager = new TicketManager(movieRepo, showtimeRepo, seatRepo, registry, 300);
+        authService.setPasswordResetService(new PasswordResetService(userRepo, new PasswordHasher(),
+                new PasswordResetService.OtpSender() {
+                    @Override
+                    public boolean isConfigured() {
+                        return true;
+                    }
+
+                    @Override
+                    public void sendOtp(User user, String otp, long ttlMinutes) {
+                        sentOtps.offer(otp);
+                    }
+                }));
+        ticketManager = new TicketManager(movieRepo, showtimeRepo, seatRepo, registry, 300);
         bookingService = new BookingService(bookingRepo, ticketManager, registry,
                 Map.of(PaymentMethod.PAYOS, payOs), null);
         ticketManager.setLifecycleListener(bookingService);
@@ -198,12 +213,7 @@ class CoreAuthAndBookingFlowTest {
         }
     }
 
-    /**
-     * Kiểm thử các lỗi logic đã sửa (xem BAO_CAO_SUA_LOI.docx):
-     *  #1 INIT_PAYMENT lặp lại không tạo đơn trùng / không gia hạn vô hạn
-     *  #2 Đăng xuất nhả ghế + người sau không xem được đơn của người trước
-     *  #4 Chủ đơn hủy được đơn từ phiên (kết nối) khác
-     */
+    /** Kiểm thử các lỗi logic đã sửa (xem BAO_CAO_SUA_LOI.docx): #1 INIT_PAYMENT lặp lại không tạo đơn trùng / không gia hạn vô hạn #2 Đăng xuất nhả ghế + người sau không xem được đơn của người trước #4 Chủ đơn hủy được đơn từ phiên (kết nối) khác */
     @Test
     void shouldFixDuplicatePendingLogoutLeakAndCrossSessionOwnership() throws Exception {
         int port = startFullCoreServer();
@@ -217,7 +227,6 @@ class CoreAuthAndBookingFlowTest {
             assertTrue(c2.request(MessageType.REGISTER,
                     new RegisterRequest("User B", "b@example.com", "0901000002", "secret123")).isSuccess());
 
-            // --- #1: gọi INIT_PAYMENT 2 lần cho cùng bộ ghế -> cùng 1 đơn ---
             assertTrue(c1.request(MessageType.HOLD_SEATS,
                     new HoldSeatRequest("ST-01", List.of("B4", "B5"))).isSuccess());
             PaymentInitResponse first = c1.request(MessageType.INIT_PAYMENT,
@@ -235,7 +244,6 @@ class CoreAuthAndBookingFlowTest {
             assertFalse(partial.isSuccess());
             assertEquals(ErrorCode.BOOKING_INVALID_STATE, partial.getErrorCode());
 
-            // --- #4: A đăng nhập ở kết nối khác (c2) vẫn hủy được đơn của mình ---
             assertTrue(c2.request(MessageType.LOGOUT, null).isSuccess());
             assertTrue(c2.request(MessageType.LOGIN, new LoginRequest("a@example.com", "secret123")).isSuccess());
             Message cancel = c2.request(MessageType.CANCEL_BOOKING, first.getBookingId());
@@ -245,7 +253,6 @@ class CoreAuthAndBookingFlowTest {
             assertTrue(c2.request(MessageType.HOLD_SEATS,
                     new HoldSeatRequest("ST-01", List.of("B4"))).isSuccess());
 
-            // --- #2: A (c1) giữ ghế + tạo đơn rồi đăng xuất ---
             assertTrue(c1.request(MessageType.HOLD_SEATS,
                     new HoldSeatRequest("ST-01", List.of("B6"))).isSuccess());
             PaymentInitResponse leaked = c1.request(MessageType.INIT_PAYMENT,
@@ -258,8 +265,7 @@ class CoreAuthAndBookingFlowTest {
                     new RegisterRequest("User C", "c@example.com", "0901000003", "secret123")).isSuccess());
             Message peek = c1.request(MessageType.CHECK_PAYMENT_STATUS, leaked.getBookingId());
             assertFalse(peek.isSuccess(), "C không được xem đơn của A");
-            // Đơn đã bị hủy khi A đăng xuất (RESOURCE_NOT_FOUND với repo giả lập trong RAM),
-            // hoặc còn bản ghi trong CSDL thật nhưng bị chặn quyền (UNAUTHORIZED)
+            // Đơn đã bị hủy khi A đăng xuất (RESOURCE_NOT_FOUND với repo giả lập trong RAM), hoặc còn bản ghi trong CSDL thật nhưng bị chặn quyền (UNAUTHORIZED)
             assertTrue(peek.getErrorCode() == ErrorCode.UNAUTHORIZED
                     || peek.getErrorCode() == ErrorCode.RESOURCE_NOT_FOUND, "code=" + peek.getErrorCode());
 
@@ -269,12 +275,7 @@ class CoreAuthAndBookingFlowTest {
         }
     }
 
-    /**
-     * Server tự hỏi payOS định kỳ (pollPendingPayments):
-     *  - Khách đã chuyển khoản -> Server chốt vé và PUSH BOOKING_COMPLETED về đúng Client (không cần Client hỏi).
-     *  - Khách hủy trên trang payOS -> đơn bị hủy, ghế được nhả cho người khác.
-     *  - Khách hủy đơn trên ứng dụng -> link payOS cũng bị hủy.
-     */
+    /** Server tự hỏi payOS định kỳ (pollPendingPayments): - Khách đã chuyển khoản -> Server chốt vé và PUSH BOOKING_COMPLETED về đúng Client (không cần Client hỏi). */
     @Test
     void shouldPollPayOsAndPushTicketsOrReleaseSeats() throws Exception {
         int port = startFullCoreServer();
@@ -319,9 +320,240 @@ class CoreAuthAndBookingFlowTest {
         }
     }
 
-    // =========================================================================
-    // Helper TCP Client có luồng đọc Push & In-memory Test Repositories
-    // =========================================================================
+    private PaymentInitResponse holdAndInit(PushAwareTcpClient c, String email, String seat) throws Exception {
+        assertTrue(c.request(MessageType.REGISTER,
+                new RegisterRequest("Khach " + seat, email, "0901000" + Math.abs(email.hashCode() % 1000), "secret123")).isSuccess());
+        assertTrue(c.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of(seat))).isSuccess());
+        Message init = c.request(MessageType.INIT_PAYMENT,
+                new ConfirmBookingRequest("ST-01", List.of(seat), null, PaymentMethod.PAYOS));
+        assertTrue(init.isSuccess(), init.getErrorMessage());
+        return init.getPayloadAs(PaymentInitResponse.class);
+    }
+
+    @Test
+    void dashboardMonitorShouldTrackActionsHoldsAndPaymentPerClient() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            PaymentInitResponse order = holdAndInit(c, "monitor@example.com", "C9");
+            var monitor = registry.getActivityMonitor();
+            String clientId = registry.getActiveSessionsSnapshot().get(0).clientId();
+
+            var view = monitor.view(clientId);
+            assertEquals("monitor@example.com", view.user());
+            assertTrue(view.lastAction().startsWith("Bấm thanh toán ghế C9"), view.lastAction());
+            assertEquals(1, view.heldSeatCount());
+            assertNotNull(view.earliestHoldExpiry());
+            assertTrue(view.earliestHoldExpiry().isAfter(java.time.Instant.now()));
+            assertEquals(com.cinema.server.monitor.ClientActivityMonitor.PaymentStage.PENDING, view.payment().stage());
+            assertEquals(order.getBookingId(), view.payment().bookingId());
+
+            payOs.markPaid(order.getBookingId(), order.getTotalAmount());
+            bookingService.pollPendingPayments();
+            c.awaitBookingPush();
+            view = monitor.view(clientId);
+            assertEquals(com.cinema.server.monitor.ClientActivityMonitor.PaymentStage.PAID, view.payment().stage());
+            assertEquals(0, view.heldSeatCount());
+
+            assertFalse(c.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("C9"))).isSuccess());
+            view = monitor.view(clientId);
+            assertTrue(view.lastActionFailed(), view.lastAction());
+
+            var history = monitor.history(clientId, 100).stream().map(e -> e.text()).toList();
+            assertTrue(history.stream().anyMatch(h -> h.startsWith("Giữ ghế C9")), history.toString());
+            assertTrue(history.stream().anyMatch(h -> h.startsWith("Đã thanh toán đơn " + order.getBookingId())), history.toString());
+        }
+    }
+
+    @Test
+    void forgotPasswordOverNetworkShouldResetWithOtpAndNeverLogSecrets() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            assertTrue(c.request(MessageType.REGISTER,
+                    new RegisterRequest("Quen Mat Khau", "forgot@example.com", "0901111222", "old-pass1")).isSuccess());
+            assertTrue(c.request(MessageType.LOGOUT, null).isSuccess());
+
+            Message unknown = c.request(MessageType.FORGOT_PASSWORD, "nobody@example.com");
+            Message known = c.request(MessageType.FORGOT_PASSWORD, "Forgot@Example.com");
+            assertTrue(unknown.isSuccess());
+            assertTrue(known.isSuccess());
+            assertEquals(unknown.getPayloadAs(String.class), known.getPayloadAs(String.class));
+
+            String otp = sentOtps.poll(5, TimeUnit.SECONDS);
+            assertNotNull(otp, "Phải gửi mã OTP cho email đã đăng ký");
+            assertNull(sentOtps.poll(200, TimeUnit.MILLISECONDS), "Không được gửi mã cho email chưa đăng ký");
+
+            String wrongOtp = otp.equals("000000") ? "111111" : "000000";
+            Message wrong = c.request(MessageType.RESET_PASSWORD,
+                    new ResetPasswordRequest("forgot@example.com", wrongOtp, "new-pass1"));
+            assertFalse(wrong.isSuccess());
+            assertEquals(ErrorCode.AUTH_FAILED, wrong.getErrorCode());
+
+            assertTrue(c.request(MessageType.RESET_PASSWORD,
+                    new ResetPasswordRequest("forgot@example.com", otp, "new-pass1")).isSuccess());
+
+            assertFalse(c.request(MessageType.LOGIN, new LoginRequest("forgot@example.com", "old-pass1")).isSuccess());
+            assertTrue(c.request(MessageType.LOGIN, new LoginRequest("forgot@example.com", "new-pass1")).isSuccess());
+
+            String clientId = registry.getActiveSessionsSnapshot().get(0).clientId();
+            List<String> history = registry.getActivityMonitor().history(clientId, 100).stream()
+                    .map(e -> e.text()).toList();
+            assertTrue(history.stream().anyMatch(h -> h.startsWith("Quên mật khẩu: xin mã OTP")), history.toString());
+            assertTrue(history.stream().anyMatch(h -> h.startsWith("Đặt lại mật khẩu bằng OTP")), history.toString());
+            for (String h : history) {
+                assertFalse(h.contains(otp) || h.contains("new-pass1") || h.contains("old-pass1"),
+                        "Nhật ký lộ bí mật: " + h);
+            }
+        }
+    }
+
+    @Test
+    void dashboardMonitorShouldReportExpiredHolds() {
+        var monitor = new com.cinema.server.monitor.ClientActivityMonitor();
+        java.time.Instant now = java.time.Instant.now();
+        monitor.onSeatsHeld("CL-1", "ST-01", List.of("A1", "A2"), now.minusSeconds(1));
+        monitor.onSeatsHeld("CL-1", "ST-02", List.of("B1"), now.plusSeconds(300));
+        monitor.expireHolds(now);
+        var view = monitor.view("CL-1");
+        assertEquals(1, view.heldSeatCount());
+        assertEquals("ST-02", view.holds().get(0).showtimeId());
+        assertTrue(monitor.history("CL-1", 10).get(0).text().startsWith("Hết giờ giữ ghế A1, A2 (ST-01)"));
+    }
+
+    @Test
+    void p1_lateTransferAfterSeatsReleasedShouldBeRecordedForRefund() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            PaymentInitResponse order = holdAndInit(c, "late@example.com", "C1");
+
+            assertTrue(c.request(MessageType.LOGOUT, null).isSuccess());
+            assertEquals(BookingStatus.CANCELLED, bookingRepo.statuses.get(order.getBookingId()));
+            assertEquals(1, bookingService.getWatchedAbandonedCount());
+
+            payOs.markPaid(order.getBookingId(), order.getTotalAmount());
+            bookingService.pollPendingPayments();
+            assertTrue(payOs.cancelledLinks.containsKey(order.getBookingId()), "Link payOS phải được hủy");
+            assertEquals(BookingStatus.PAID_EXPIRED, bookingRepo.statuses.get(order.getBookingId()));
+            assertEquals(0, bookingService.getWatchedAbandonedCount());
+        }
+    }
+
+    @Test
+    void p1_abandonedUnpaidOrderShouldOnlyCancelLink() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            PaymentInitResponse order = holdAndInit(c, "unpaid@example.com", "C2");
+            assertTrue(c.request(MessageType.LOGOUT, null).isSuccess());
+            bookingService.pollPendingPayments();
+            assertTrue(payOs.cancelledLinks.containsKey(order.getBookingId()));
+            assertEquals(BookingStatus.CANCELLED, bookingRepo.statuses.get(order.getBookingId()));
+            assertEquals(0, bookingService.getWatchedAbandonedCount());
+        }
+    }
+
+    @Test
+    void p1_cancelAfterTransferShouldIssueTicketsInsteadOfCancelling() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            PaymentInitResponse order = holdAndInit(c, "paidcancel@example.com", "C3");
+            payOs.markPaid(order.getBookingId(), order.getTotalAmount());
+
+            Message cancel = c.request(MessageType.CANCEL_BOOKING, order.getBookingId());
+            assertFalse(cancel.isSuccess());
+            assertEquals(ErrorCode.BOOKING_INVALID_STATE, cancel.getErrorCode());
+            assertEquals(order.getBookingId(), c.awaitBookingPush().getBookingId());
+            assertEquals(BookingStatus.PAID, bookingRepo.statuses.get(order.getBookingId()));
+        }
+    }
+
+    @Test
+    void p2_unexpectedErrorForOneOrderShouldNotStopPollingOthers() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c1 = new PushAwareTcpClient("127.0.0.1", port);
+             PushAwareTcpClient c2 = new PushAwareTcpClient("127.0.0.1", port)) {
+            c1.awaitWelcome();
+            c2.awaitWelcome();
+            PaymentInitResponse broken = holdAndInit(c1, "broken@example.com", "C4");
+            PaymentInitResponse good = holdAndInit(c2, "good@example.com", "C5");
+            payOs.explodeOnQuery.add(broken.getBookingId());
+            payOs.markPaid(good.getBookingId(), good.getTotalAmount());
+
+            bookingService.pollPendingPayments();
+            assertEquals(good.getBookingId(), c2.awaitBookingPush().getBookingId());
+        }
+    }
+
+    @Test
+    void p3_overpaymentIssuesTicketsAndUnderpaymentKeepsWaiting() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c1 = new PushAwareTcpClient("127.0.0.1", port);
+             PushAwareTcpClient c2 = new PushAwareTcpClient("127.0.0.1", port)) {
+            c1.awaitWelcome();
+            c2.awaitWelcome();
+            PaymentInitResponse under = holdAndInit(c1, "under@example.com", "C6");
+            payOs.markPaid(under.getBookingId(), under.getTotalAmount().subtract(BigDecimal.valueOf(1000)));
+            bookingService.pollPendingPayments();
+            assertEquals(BookingStatus.PENDING_PAYMENT, bookingRepo.statuses.get(under.getBookingId()));
+            assertFalse(c2.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("C6"))).isSuccess(),
+                    "Ghế của đơn trả thiếu vẫn phải được giữ");
+
+            PaymentInitResponse over = holdAndInit(c2, "over@example.com", "C7");
+            payOs.markPaid(over.getBookingId(), over.getTotalAmount().add(BigDecimal.valueOf(50000)));
+            bookingService.pollPendingPayments();
+            BookingResultResponse pushed = c2.awaitBookingPush();
+            assertEquals(over.getBookingId(), pushed.getBookingId());
+            assertEquals(BookingStatus.PAID, pushed.getStatus());
+        }
+    }
+
+    @Test
+    void p4_restartShouldRestorePendingOrdersAndKeepPolling() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            PaymentInitResponse order = holdAndInit(c, "restart@example.com", "C8");
+
+            BookingService afterRestart = new BookingService(bookingRepo, ticketManager, registry,
+                    Map.of(PaymentMethod.PAYOS, payOs), null);
+            assertEquals(1, afterRestart.restorePendingBookings());
+
+            payOs.markPaid(order.getBookingId(), order.getTotalAmount());
+            afterRestart.pollPendingPayments();
+            assertEquals(BookingStatus.PAID, bookingRepo.statuses.get(order.getBookingId()));
+        }
+    }
+
+    @Test
+    void p5_unexpectedErrorWhenCreatingLinkShouldMarkOrderFailed() throws Exception {
+        int port = startFullCoreServer();
+        try (PushAwareTcpClient c = new PushAwareTcpClient("127.0.0.1", port)) {
+            c.awaitWelcome();
+            assertTrue(c.request(MessageType.REGISTER,
+                    new RegisterRequest("Khach", "fail@example.com", "0901000555", "secret123")).isSuccess());
+            assertTrue(c.request(MessageType.HOLD_SEATS, new HoldSeatRequest("ST-01", List.of("C9"))).isSuccess());
+            payOs.failCreate = new ArithmeticException("Rounding necessary");
+
+            Message init = c.request(MessageType.INIT_PAYMENT,
+                    new ConfirmBookingRequest("ST-01", List.of("C9"), null, PaymentMethod.PAYOS));
+            assertFalse(init.isSuccess());
+            assertEquals(ErrorCode.PAYMENT_FAILED, init.getErrorCode());
+            assertTrue(bookingRepo.statuses.containsValue(BookingStatus.FAILED));
+            assertFalse(bookingRepo.statuses.containsValue(BookingStatus.PENDING_PAYMENT));
+        }
+    }
+
+    @Test
+    void p6_legacyPaymentMethodsShouldBeReadableFromDatabase() {
+        assertEquals(PaymentMethod.PAYOS, PaymentMethod.fromDatabase("PAYOS"));
+        assertEquals(PaymentMethod.PAYOS, PaymentMethod.fromDatabase(" payos "));
+        assertEquals(null, PaymentMethod.fromDatabase("MOCK"));
+        assertEquals(null, PaymentMethod.fromDatabase("VNPAY"));
+        assertEquals(null, PaymentMethod.fromDatabase(null));
+    }
 
     private static final class PushAwareTcpClient implements AutoCloseable {
         private final Socket socket;
@@ -430,6 +662,17 @@ class CoreAuthAndBookingFlowTest {
         public User activateGuestAccount(String userId, String fullName, String phone, String passwordHash) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public boolean updatePasswordHash(String userId, String passwordHash) {
+            for (Map.Entry<String, UserRecord> e : byEmail.entrySet()) {
+                if (e.getValue().user().getId().equals(userId)) {
+                    e.setValue(new UserRecord(e.getValue().user(), passwordHash));
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     private static final class InMemoryMovieRepo extends MovieRepository {
@@ -463,6 +706,12 @@ class CoreAuthAndBookingFlowTest {
             for (int c = 1; c <= 6; c++) {
                 String id = "B" + c;
                 seats.put(id, new Seat(id, "ST-01", "B", 1, c - 1,
+                        SeatType.STANDARD, BigDecimal.valueOf(90000),
+                        SeatStatus.AVAILABLE, null, null));
+            }
+            for (int c = 1; c <= 9; c++) {
+                String id = "C" + c;
+                seats.put(id, new Seat(id, "ST-01", "C", 2, c - 1,
                         SeatType.STANDARD, BigDecimal.valueOf(90000),
                         SeatStatus.AVAILABLE, null, null));
             }
@@ -535,6 +784,8 @@ class CoreAuthAndBookingFlowTest {
     private static final class InMemoryBookingRepo extends BookingRepository {
         private final InMemorySeatRepo seatRepo;
         private final Map<String, List<Ticket>> ticketsByBooking = new ConcurrentHashMap<>();
+        final Map<String, BookingStatus> statuses = new ConcurrentHashMap<>();
+        private final Map<String, PersistedBookingRecord> snapshots = new ConcurrentHashMap<>();
 
         InMemoryBookingRepo(InMemorySeatRepo seatRepo) {
             super(null, seatRepo);
@@ -557,7 +808,10 @@ class CoreAuthAndBookingFlowTest {
                 expiresAt = s.getHoldExpiresAt();
             }
             String bookingId = "BK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-            return new PendingBookingRecord(bookingId, total, expiresAt);
+            statuses.put(bookingId, BookingStatus.PENDING_PAYMENT);
+            snapshots.put(bookingId, new PersistedBookingRecord(bookingId, customer.getId(), showtimeId,
+                    List.copyOf(seatIds), clientId, paymentMethod, BookingStatus.PENDING_PAYMENT, total, customer));
+            return new PendingBookingRecord(bookingId, customer.getId(), total, expiresAt);
         }
 
         @Override
@@ -585,11 +839,35 @@ class CoreAuthAndBookingFlowTest {
                 total = total.add(s.getPrice());
             }
             ticketsByBooking.put(bookingId, tickets);
+            statuses.put(bookingId, BookingStatus.PAID);
             return new BookingConfirmationResult(tickets, bookedSeats, total);
         }
 
         @Override
         public void updateBookingFailedOrCancelled(String bookingId, BookingStatus status, String rawResponse) {
+            statuses.computeIfPresent(bookingId, (k, old) -> old == BookingStatus.PENDING_PAYMENT ? status : old);
+        }
+
+        @Override
+        public void markBookingPaidExpired(String bookingId, String transactionCode, String rawResponse, Instant now) {
+            statuses.computeIfPresent(bookingId, (k, old) -> old == BookingStatus.PAID ? old : BookingStatus.PAID_EXPIRED);
+        }
+
+        @Override
+        public PersistedBookingRecord findBookingSnapshot(String bookingId) {
+            PersistedBookingRecord r = snapshots.get(bookingId);
+            if (r == null) {
+                return null;
+            }
+            return new PersistedBookingRecord(r.bookingId(), r.userId(), r.showtimeId(), r.seatIds(),
+                    r.heldByClientId(), r.paymentMethod(), statuses.get(bookingId), r.totalAmount(), r.customer());
+        }
+
+        @Override
+        public List<String> findPendingBookingIds() {
+            return statuses.entrySet().stream()
+                    .filter(e -> e.getValue() == BookingStatus.PENDING_PAYMENT)
+                    .map(Map.Entry::getKey).toList();
         }
 
         @Override

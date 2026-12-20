@@ -10,10 +10,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 
-/**
- * Đồng hồ đếm ngược thời gian giữ ghế dạng vòng tròn.
- * Vòng màu vàng ngắn dần theo thời gian còn lại; dưới 60 giây thì chuyển sang đỏ.
- */
+/** Đồng hồ đếm ngược thời gian giữ ghế dạng vòng tròn. */
 public class CountdownRing extends JComponent {
 
     private static final Color TRACK = new Color(0x4A5060);

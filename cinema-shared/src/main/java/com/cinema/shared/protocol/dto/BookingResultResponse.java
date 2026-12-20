@@ -10,9 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Kết quả đơn đặt vé kèm danh sách vé điện tử (khi thanh toán hoàn tất).
- */
+/** Kết quả đơn đặt vé kèm danh sách vé điện tử (khi thanh toán hoàn tất). */
 public class BookingResultResponse implements Serializable {
 
     @Serial

@@ -25,15 +25,9 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
-/**
- * Các hàm tiện ích dùng chung cho toàn bộ GUI Client.
- *
- * Quan trọng nhất là {@link #runAsync}: mọi lệnh gửi lên Server đều chạy ở luồng nền
- * (SwingWorker) để cửa sổ không bị "đơ", sau đó kết quả được trả về luồng giao diện (EDT).
- */
+/** Các hàm tiện ích dùng chung cho toàn bộ GUI Client. */
 public final class UiUtils {
 
-    // ---- Bảng màu (dùng chung cho sơ đồ ghế, nhãn trạng thái...) ----
     public static final Color SEAT_AVAILABLE = new Color(0x3A4150);
     public static final Color SEAT_SELECTED = new Color(0x2F80ED);
     public static final Color SEAT_MINE = new Color(0xF2C94C);
@@ -51,10 +45,7 @@ public final class UiUtils {
     private UiUtils() {
     }
 
-    /**
-     * Chạy {@code task} ở luồng nền, rồi gọi {@code onSuccess} trên EDT.
-     * Nếu lỗi, hiện hộp thoại báo lỗi (hoặc gọi {@code onError} nếu có).
-     */
+    /** Chạy {@code task} ở luồng nền, rồi gọi {@code onSuccess} trên EDT. */
     public static <T> void runAsync(Component parent, Callable<T> task, Consumer<T> onSuccess) {
         runAsync(parent, task, onSuccess, null);
     }
