@@ -268,7 +268,7 @@ public class ClientApplication {
 
         User loggedIn = controller.login(email, password);
         System.out.println("Đăng nhập thành công! Xin chào " + loggedIn.getFullName()
-                + " (Role=" + loggedIn.getRole() + ", Session Token đã sẵn sàng).");
+                + " (Session Token đã sẵn sàng).");
     }
 
     private static void handleLogout(BookingController controller, AtomicReference<String> pendingBookingId)

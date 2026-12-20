@@ -5,11 +5,10 @@ GO
 -- BỔ SUNG DỮ LIỆU DEMO CHO TOÀN BỘ 8 BẢNG (IDEMPOTENT - CHẠY LẠI AN TOÀN)
 -- ====================================================================
 
--- 1. Tài khoản sẵn sàng đăng nhập trên Console (mật khẩu mẫu đều là Demo@123 / Admin@123)
+-- 1. Tài khoản sẵn sàng đăng nhập trên Client (mật khẩu mẫu đều là Demo@123)
 -- Hash PBKDF2WithHmacSHA256 (65536 vòng, khớp PasswordHasher.java)
 DECLARE @DemoPassHash  VARCHAR(255) = 'r1Ojyn/CsCEg7iwTL4aN7w==:wth0YFN5t7cOEc7KqtCDanNiNop2wLldGFvPuuvGkTE='; -- Demo@123
 DECLARE @Demo2PassHash VARCHAR(255) = 'ypqC6rWeIIM+qZnTmmA9tw==:gB0hJtgS0ibYmF2OuMWR071aCOJq8kb7KMoohDhriyE='; -- Demo@123
-DECLARE @AdminPassHash VARCHAR(255) = '5Ss8ZQmkMchdI4IR5c+27g==:fVBbbfAoJMglmO5buRjYbTyNCuEaLSF9nukGP8GwoF0='; -- Admin@123
 
 UPDATE dbo.Users
 SET PasswordHash = @DemoPassHash
@@ -27,11 +26,10 @@ BEGIN
     VALUES ('USR-DEMO2', N'Phạm Lan Demo 2', 'demo2@cinema.vn', '0911000222', @Demo2PassHash, 'CUSTOMER');
 END;
 
-IF NOT EXISTS (SELECT 1 FROM dbo.Users WHERE UserId = 'USR-ADMIN')
-BEGIN
-    INSERT INTO dbo.Users (UserId, FullName, Email, Phone, PasswordHash, Role)
-    VALUES ('USR-ADMIN', N'Quản Trị Rạp Phim', 'admin@cinema.vn', '0900999888', @AdminPassHash, 'ADMIN');
-END;
+-- Dọn tài khoản admin mẫu cũ nếu chưa phát sinh đơn đặt vé (quản trị thực hiện trực tiếp trên Server Dashboard)
+DELETE FROM dbo.Users
+WHERE UserId = 'USR-ADMIN'
+  AND NOT EXISTS (SELECT 1 FROM dbo.Bookings WHERE UserId = 'USR-ADMIN');
 GO
 
 -- 2. Bổ sung Phim

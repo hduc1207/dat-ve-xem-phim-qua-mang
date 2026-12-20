@@ -28,16 +28,22 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-/** Cổng thanh toán payOS (https://payos.vn) — chuyển khoản ngân hàng qua mã VietQR. */
+/**
+ * Cổng thanh toán payOS (https://payos.vn) — chuyển khoản ngân hàng qua mã
+ * VietQR.
+ */
 public class PayOsGateway implements PaymentGateway {
 
     private static final Logger log = LoggerFactory.getLogger(PayOsGateway.class);
     private static final Pattern BOOKING_ID = Pattern.compile("BK-[0-9A-F]{8}");
     private static final String SUCCESS_CODE = "00";
 
-    /** Cấu hình payOS. {@code baseUrl} cho phép test trỏ tới server giả lập trên máy. */
+    /**
+     * Cấu hình payOS. {@code baseUrl} cho phép test trỏ tới server giả lập trên
+     * máy.
+     */
     public record Settings(String clientId, String apiKey, String checksumKey, String baseUrl,
-                           String returnUrl, String cancelUrl, long linkTtlSeconds) {
+            String returnUrl, String cancelUrl, long linkTtlSeconds) {
         boolean isConfigured() {
             return !clientId.isBlank() && !apiKey.isBlank() && !checksumKey.isBlank();
         }
@@ -49,7 +55,7 @@ public class PayOsGateway implements PaymentGateway {
     public PayOsGateway(AppConfig config) {
         this(new Settings(config.getPayOsClientId(), config.getPayOsApiKey(), config.getPayOsChecksumKey(),
                 config.getPayOsBaseUrl(), config.getPayOsReturnUrl(), config.getPayOsCancelUrl(),
-                config.getSeatHoldDurationSeconds()));
+                config.getPaymentLinkTtlSeconds()));
     }
 
     public PayOsGateway(Settings settings) {
@@ -68,14 +74,14 @@ public class PayOsGateway implements PaymentGateway {
 
     @Override
     public PaymentCreationResult createPayment(String bookingId, BigDecimal amount,
-                                               String orderInfo, String clientIp) throws CinemaException {
+            String orderInfo, String clientIp) throws CinemaException {
         return createPayment(bookingId, amount, orderInfo, clientIp,
                 Instant.now().plusSeconds(settings.linkTtlSeconds()));
     }
 
     @Override
     public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String orderInfo,
-                                               String clientIp, Instant linkExpiresAt) throws CinemaException {
+            String clientIp, Instant linkExpiresAt) throws CinemaException {
         ensureConfigured();
         Instant expiresAt = linkExpiresAt != null ? linkExpiresAt
                 : Instant.now().plusSeconds(settings.linkTtlSeconds());
@@ -87,10 +93,12 @@ public class PayOsGateway implements PaymentGateway {
             throw new InvalidBookingException(ErrorCode.PAYMENT_FAILED,
                     "Số tiền " + amount.toPlainString() + " có phần lẻ, payOS chỉ nhận số tiền nguyên (VND)");
         }
-        // Ngân hàng không liên kết qua payOS chỉ cho nội dung chuyển khoản tối đa 9 ký tự
+        // Ngân hàng không liên kết qua payOS chỉ cho nội dung chuyển khoản tối đa 9 ký
+        // tự
         String description = bookingId.substring(3); // 8 ký tự hex, ví dụ "0F26CC8C"
 
-        // Chữ ký: 5 trường xếp theo thứ tự chữ cái, dạng key=value nối bằng '&' (theo tài liệu payOS)
+        // Chữ ký: 5 trường xếp theo thứ tự chữ cái, dạng key=value nối bằng '&' (theo
+        // tài liệu payOS)
         String signData = "amount=" + amountVnd
                 + "&cancelUrl=" + settings.cancelUrl()
                 + "&description=" + description
@@ -125,7 +133,8 @@ public class PayOsGateway implements PaymentGateway {
         long amount = getLong(data, "amount");
         long amountPaid = getLong(data, "amountPaid");
 
-        // Dữ liệu lấy trực tiếp từ payOS qua HTTPS bằng API key của ta -> tin cậy (validSignature = true).
+        // Dữ liệu lấy trực tiếp từ payOS qua HTTPS bằng API key của ta -> tin cậy
+        // (validSignature = true).
         if (amount > 0 && amountPaid >= amount) {
             return Optional.of(new PaymentCallbackResult(true, true, bookingId,
                     "PAYOS-" + orderCode, BigDecimal.valueOf(amountPaid), "Đã nhận chuyển khoản qua payOS"));
@@ -170,7 +179,10 @@ public class PayOsGateway implements PaymentGateway {
                 valid ? params.getOrDefault("desc", "") : "Sai chữ ký webhook payOS");
     }
 
-    /** Chuỗi ký của webhook: các trường của data xếp theo chữ cái, null/"null"/"undefined" -> rỗng. */
+    /**
+     * Chuỗi ký của webhook: các trường của data xếp theo chữ cái,
+     * null/"null"/"undefined" -> rỗng.
+     */
     static String buildWebhookSignData(Map<String, String> params) {
         Map<String, String> sorted = new TreeMap<>(params);
         sorted.remove("signature");

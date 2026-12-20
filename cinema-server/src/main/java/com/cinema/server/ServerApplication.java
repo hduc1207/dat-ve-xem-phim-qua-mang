@@ -148,7 +148,9 @@ public class ServerApplication {
                 ticketManager,
                 sessionRegistry,
                 paymentGateways,
-                notificationDispatcher);
+                notificationDispatcher,
+                config.getPaymentLinkTtlSeconds(),
+                config.getPaymentConfirmMarginSeconds());
         ticketManager.setLifecycleListener(bookingService);
         bookingService.restorePendingBookings();
 
@@ -234,7 +236,8 @@ public class ServerApplication {
                 SwingUtilities.invokeLater(() -> {
                     FlatDarkLaf.setup();
                     ServerDashboardFrame frame = new ServerDashboardFrame(
-                            serverInfo, databaseManager, sessionRegistry, seatRepository, bookingRepository);
+                            serverInfo, databaseManager, sessionRegistry, seatRepository, bookingRepository,
+                            bookingService);
                     dashboardRef.set(frame);
                     frame.log("Server đã sẵn sàng phục vụ.");
                     frame.setVisible(true);

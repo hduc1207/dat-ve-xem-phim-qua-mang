@@ -152,12 +152,37 @@ public class AppConfig {
         );
     }
 
+    private int getIntSecretOrProperty(String envKey, String propKey, int defaultValue) {
+        String envOverride = getSecret(envKey, "");
+        if (!envOverride.isBlank()) {
+            return Integer.parseInt(envOverride);
+        }
+        return getIntProperty(propKey, defaultValue);
+    }
+
     public int getSeatHoldDurationSeconds() {
-        return getIntProperty("seat.hold.duration.seconds", 300);
+        return Math.max(1, getIntSecretOrProperty("SEAT_HOLD_DURATION_SECONDS", "seat.hold.duration.seconds", 60));
     }
 
     public int getSeatCleanupIntervalSeconds() {
-        return getIntProperty("seat.cleanup.interval.seconds", 5);
+        return Math.max(1, getIntSecretOrProperty("SEAT_CLEANUP_INTERVAL_SECONDS", "seat.cleanup.interval.seconds", 5));
+    }
+
+    public int getPaymentLinkTtlSeconds() {
+        String envOverride = getSecret("PAYMENT_LINK_TTL_SECONDS", "");
+        if (!envOverride.isBlank()) {
+            return Math.max(1, Integer.parseInt(envOverride));
+        }
+        String rawProp = properties.getProperty("payment.link.ttl.seconds");
+        if (rawProp != null && !rawProp.isBlank()) {
+            return Math.max(1, Integer.parseInt(rawProp.trim()));
+        }
+        return getSeatHoldDurationSeconds();
+    }
+
+    public int getPaymentConfirmMarginSeconds() {
+        return Math.max(0, getIntSecretOrProperty(
+                "PAYMENT_CONFIRM_MARGIN_SECONDS", "payment.confirm.margin.seconds", 60));
     }
 
     public int getMaxSeatsPerHold() {
