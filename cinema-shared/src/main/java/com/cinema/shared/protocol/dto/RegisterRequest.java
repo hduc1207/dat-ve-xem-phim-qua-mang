@@ -3,9 +3,7 @@ package com.cinema.shared.protocol.dto;
 import java.io.Serial;
 import java.io.Serializable;
 
-/**
- * Yêu cầu đăng ký tài khoản mới.
- */
+/** Yêu cầu đăng ký tài khoản mới. */
 public class RegisterRequest implements Serializable {
 
     @Serial

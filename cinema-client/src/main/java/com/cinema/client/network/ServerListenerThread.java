@@ -13,10 +13,7 @@ import java.io.ObjectInputStream;
 import java.net.SocketException;
 import java.util.function.Consumer;
 
-/**
- * Luồng đọc nền chuyên trách lắng nghe mọi gói tin từ Server gửi về
- * để tách biệt Request-Response với các sự kiện Server Push (WELCOME, SEAT_UPDATED, BOOKING_COMPLETED).
- */
+/** Luồng đọc nền chuyên trách lắng nghe mọi gói tin từ Server gửi về để tách biệt Request-Response với các sự kiện Server Push (WELCOME, SEAT_UPDATED, BOOKING_COMPLETED). */
 public class ServerListenerThread extends Thread {
 
     private final ObjectInputStream ois;

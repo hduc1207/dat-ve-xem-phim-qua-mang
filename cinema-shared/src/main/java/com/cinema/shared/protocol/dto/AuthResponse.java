@@ -5,9 +5,7 @@ import com.cinema.shared.model.User;
 import java.io.Serial;
 import java.io.Serializable;
 
-/**
- * Phản hồi khi đăng nhập hoặc đăng ký thành công.
- */
+/** Phản hồi khi đăng nhập hoặc đăng ký thành công. */
 public class AuthResponse implements Serializable {
 
     @Serial

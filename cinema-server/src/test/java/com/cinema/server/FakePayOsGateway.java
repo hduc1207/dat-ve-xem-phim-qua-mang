@@ -8,15 +8,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Cổng payOS giả dùng trong test: không gọi mạng. Test gọi {@link #markPaid} / {@link #markCancelled}
- * để giả lập việc khách đã chuyển khoản / đã hủy trên trang payOS.
- */
+/** Cổng payOS giả dùng trong test: không gọi mạng. */
 class FakePayOsGateway implements PaymentGateway {
 
     final Map<String, BigDecimal> paid = new ConcurrentHashMap<>();
     final Map<String, Boolean> cancelled = new ConcurrentHashMap<>();
     final Map<String, String> cancelledLinks = new ConcurrentHashMap<>();
+    final java.util.Set<String> explodeOnQuery = ConcurrentHashMap.newKeySet();
+    volatile RuntimeException failCreate;
 
     void markPaid(String bookingId, BigDecimal amount) {
         paid.put(bookingId, amount);
@@ -33,12 +32,18 @@ class FakePayOsGateway implements PaymentGateway {
 
     @Override
     public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String orderInfo, String clientIp) {
+        if (failCreate != null) {
+            throw failCreate;
+        }
         return new PaymentCreationResult("https://pay.payos.vn/web/fake-" + bookingId,
                 "VIETQR-FAKE|" + bookingId + "|" + amount, "link-" + bookingId);
     }
 
     @Override
     public Optional<PaymentCallbackResult> queryPayment(String bookingId) {
+        if (explodeOnQuery.contains(bookingId)) {
+            throw new IllegalStateException("Dữ liệu payOS bất thường");
+        }
         BigDecimal amount = paid.get(bookingId);
         if (amount != null) {
             return Optional.of(new PaymentCallbackResult(true, true, bookingId, "PAYOS-TEST", amount, "Đã nhận tiền"));
@@ -52,6 +57,9 @@ class FakePayOsGateway implements PaymentGateway {
     @Override
     public void cancelPayment(String bookingId, String reason) {
         cancelledLinks.put(bookingId, reason);
+        if (!paid.containsKey(bookingId)) {
+            cancelled.put(bookingId, true);
+        }
     }
 
     @Override

@@ -9,9 +9,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
 
-/**
- * Thực thể ghế ngồi gắn liền với một suất chiếu cụ thể.
- */
+/** Thực thể ghế ngồi gắn liền với một suất chiếu cụ thể. */
 public class Seat implements Serializable {
 
     @Serial
@@ -46,9 +44,7 @@ public class Seat implements Serializable {
         this.holdExpiresAt = holdExpiresAt;
     }
 
-    /**
-     * Copy constructor giúp tạo bản sao an toàn trước khi serialize gửi qua mạng.
-     */
+    /** Copy constructor giúp tạo bản sao an toàn trước khi serialize gửi qua mạng. */
     public Seat(Seat other) {
         this(
                 other.seatId,

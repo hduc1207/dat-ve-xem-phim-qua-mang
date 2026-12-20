@@ -22,6 +22,7 @@ import com.cinema.shared.protocol.dto.HoldSeatResponse;
 import com.cinema.shared.protocol.dto.LoginRequest;
 import com.cinema.shared.protocol.dto.PaymentInitResponse;
 import com.cinema.shared.protocol.dto.RegisterRequest;
+import com.cinema.shared.protocol.dto.ResetPasswordRequest;
 import com.cinema.shared.protocol.dto.ReleaseSeatRequest;
 import com.cinema.shared.protocol.dto.ResumeSessionResponse;
 import com.cinema.shared.protocol.dto.SeatUpdateEvent;
@@ -37,10 +38,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Bộ điều khiển trung tâm phía Client: kết nối ServerConnection, quản lý phiên đăng nhập,
- * luồng tra cứu phim/suất chiếu/ghế, giữ ghế + đếm ngược TTL và thanh toán.
- */
+/** Bộ điều khiển trung tâm phía Client: kết nối ServerConnection, quản lý phiên đăng nhập, luồng tra cứu phim/suất chiếu/ghế, giữ ghế + đếm ngược TTL và thanh toán. */
 public class BookingController implements AutoCloseable {
 
     private final ServerConnection connection;
@@ -52,10 +50,7 @@ public class BookingController implements AutoCloseable {
     private volatile String currentShowtimeId;
     private volatile Instant holdExpiresAt;
 
-    /**
-     * Sửa lỗi #6: độ lệch đồng hồ (giờ Server - giờ Client), tính từ timestamp của mỗi phản hồi.
-     * Mọi phép so sánh với holdExpiresAt (do Server cấp) đều dùng serverNow() thay cho Instant.now().
-     */
+    /** Sửa lỗi #6: độ lệch đồng hồ (giờ Server - giờ Client), tính từ timestamp của mỗi phản hồi. */
     private volatile long clockOffsetMillis;
     private volatile long bestRttMillis = Long.MAX_VALUE;
 
@@ -213,11 +208,7 @@ public class BookingController implements AutoCloseable {
         return clockOffsetMillis;
     }
 
-    /**
-     * Gửi yêu cầu và đồng thời ước lượng độ lệch giờ (giống NTP đơn giản):
-     * giờ Server lúc trả lời ≈ thời điểm giữa lúc gửi và lúc nhận của Client.
-     * Chỉ cập nhật khi lượt đo có RTT nhỏ (gần tốt nhất) cho kết quả chính xác.
-     */
+    /** Gửi yêu cầu và đồng thời ước lượng độ lệch giờ (giống NTP đơn giản): giờ Server lúc trả lời ≈ thời điểm giữa lúc gửi và lúc nhận của Client. */
     private Message request(MessageType type, Object payload) throws CinemaException {
         long sentAt = System.currentTimeMillis();
         Message res = connection.sendRequest(type, payload);
@@ -252,8 +243,6 @@ public class BookingController implements AutoCloseable {
         return expiry == null || expiry.isAfter(serverNow());
     }
 
-    // --- Xác thực tài khoản ---
-
     public User register(String fullName, String email, String phone, String password) throws CinemaException {
         Message res = request(
                 MessageType.REGISTER,
@@ -274,12 +263,22 @@ public class BookingController implements AutoCloseable {
         return this.currentUser;
     }
 
+    public String requestPasswordReset(String email) throws CinemaException {
+        Message res = request(MessageType.FORGOT_PASSWORD, email);
+        String msg = res.getPayloadAs(String.class);
+        return msg != null ? msg : "Đã gửi yêu cầu, vui lòng kiểm tra email.";
+    }
+
+    public String resetPassword(String email, String otp, String newPassword) throws CinemaException {
+        Message res = request(MessageType.RESET_PASSWORD, new ResetPasswordRequest(email, otp, newPassword));
+        String msg = res.getPayloadAs(String.class);
+        return msg != null ? msg : "Đã đặt lại mật khẩu.";
+    }
+
     public void logout() throws CinemaException {
         request(MessageType.LOGOUT, null);
         this.currentUser = null;
     }
-
-    // --- Tra cứu ---
 
     @SuppressWarnings("unchecked")
     public List<Movie> getMovies() throws CinemaException {
@@ -299,8 +298,6 @@ public class BookingController implements AutoCloseable {
         Message res = request(MessageType.GET_SEATS, showtimeId);
         return (List<Seat>) res.getPayload();
     }
-
-    // --- Đặt vé 2 bước ---
 
     public HoldSeatResponse holdSeats(String showtimeId, List<String> seatIds) throws CinemaException {
         Message res = request(MessageType.HOLD_SEATS, new HoldSeatRequest(showtimeId, seatIds));

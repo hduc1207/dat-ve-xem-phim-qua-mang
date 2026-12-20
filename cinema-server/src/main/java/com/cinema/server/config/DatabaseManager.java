@@ -13,10 +13,7 @@ import java.time.Instant;
 import java.util.Calendar;
 import java.util.TimeZone;
 
-/**
- * Quản lý Connection Pool (HikariCP) tới SQL Server và các hàm tiện ích JDBC
- * dùng chung.
- */
+/** Quản lý Connection Pool (HikariCP) tới SQL Server và các hàm tiện ích JDBC dùng chung. */
 public class DatabaseManager implements AutoCloseable {
 
     private static final TimeZone UTC_TZ = TimeZone.getTimeZone("UTC");
@@ -41,16 +38,11 @@ public class DatabaseManager implements AutoCloseable {
         this.dataSource = new HikariDataSource(hikariConfig);
     }
 
-    /**
-     * Lấy một kết nối từ HikariCP pool. Caller phải đóng bằng try-with-resources.
-     */
+    /** Lấy một kết nối từ HikariCP pool. */
     public Connection getConnection() throws SQLException {
         return dataSource.getConnection();
     }
 
-    /**
-     * Kiểm tra kết nối SQL Server có hoạt động hay không.
-     */
     public boolean isHealthy() {
         try (Connection conn = getConnection();
                 PreparedStatement ps = conn.prepareStatement("SELECT 1");
@@ -61,10 +53,7 @@ public class DatabaseManager implements AutoCloseable {
         }
     }
 
-    /**
-     * Ghi giá trị Instant theo chuẩn UTC vào cột DATETIME2 để tránh lệch múi giờ hệ
-     * điều hành.
-     */
+    /** Ghi giá trị Instant theo chuẩn UTC vào cột DATETIME2 để tránh lệch múi giờ hệ điều hành. */
     public static void setUtcInstant(PreparedStatement ps, int index, Instant instant) throws SQLException {
         if (instant == null) {
             ps.setNull(index, Types.TIMESTAMP);
@@ -73,17 +62,13 @@ public class DatabaseManager implements AutoCloseable {
         ps.setTimestamp(index, Timestamp.from(instant), Calendar.getInstance(UTC_TZ));
     }
 
-    /**
-     * Đọc cột DATETIME2 lưu theo UTC thành đối tượng Instant.
-     */
+    /** Đọc cột DATETIME2 lưu theo UTC thành đối tượng Instant. */
     public static Instant getUtcInstant(ResultSet rs, String columnName) throws SQLException {
         Timestamp ts = rs.getTimestamp(columnName, Calendar.getInstance(UTC_TZ));
         return ts != null ? ts.toInstant() : null;
     }
 
-    /**
-     * Rollback an toàn trong khối catch khi giao dịch thất bại.
-     */
+    /** Rollback an toàn trong khối catch khi giao dịch thất bại. */
     public static void rollbackQuietly(Connection conn) {
         if (conn == null) {
             return;

@@ -4,9 +4,7 @@ import com.cinema.shared.model.User;
 import com.cinema.shared.protocol.dto.BookingResultResponse;
 import com.cinema.shared.protocol.dto.SeatUpdateEvent;
 
-/**
- * Giao diện lắng nghe sự kiện từ BookingController để cập nhật GUI Client (Swing/JavaFX).
- */
+/** Giao diện lắng nghe sự kiện từ BookingController để cập nhật GUI Client (Swing/JavaFX). */
 public interface ClientEventListener {
 
     default void onConnected(String clientId, int holdDurationSeconds) {}

@@ -17,10 +17,7 @@ import java.awt.GridLayout;
 import java.awt.Window;
 import java.util.List;
 
-/**
- * Hộp thoại hiển thị vé điện tử sau khi thanh toán thành công.
- * Mỗi vé là 1 "thẻ" gồm mã QR (soát vé ở rạp) và thông tin suất chiếu/ghế.
- */
+/** Hộp thoại hiển thị vé điện tử sau khi thanh toán thành công. */
 public class TicketDialog extends JDialog {
 
     public TicketDialog(Window owner, BookingResultResponse result) {

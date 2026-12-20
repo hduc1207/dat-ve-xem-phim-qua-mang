@@ -26,10 +26,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Kịch bản kiểm thử End-to-End tự động chạy trực tiếp vào ServerApplication + SQL Server thật,
- * kiểm chứng toàn bộ các mục 1..10 trên menu Client cùng luồng tranh ghế & Server Push 2 Client.
- */
+/** Kịch bản kiểm thử End-to-End tự động chạy trực tiếp vào ServerApplication + SQL Server thật, kiểm chứng toàn bộ các mục 1..10 trên menu Client cùng luồng tranh ghế & Server Push 2 Client. */
 public class LiveDemoScript {
 
     static {
@@ -175,8 +172,7 @@ public class LiveDemoScript {
                 System.out.println("[9/10 PASS] CHECK_PAYMENT_STATUS + CANCEL_BOOKING (" + pendingOrder.getBookingId()
                         + " -> CANCELLED, ghế " + seatC + " tự nhả)");
 
-                // Mục 8: tạo link payOS cho seatA. payOS dùng TIỀN THẬT và không có môi trường thử,
-                // nên kịch bản tự động chỉ kiểm tra tạo link + mã VietQR rồi hủy, không tự thanh toán.
+                // Mục 8: tạo link payOS cho seatA.
                 PaymentInitResponse payOrder = client1.initPayment(
                         chosenShowtimeId, List.of(seatA), u1, PaymentMethod.PAYOS);
                 assertCondition(payOrder.getPaymentUrl() != null && payOrder.getQrData() != null,

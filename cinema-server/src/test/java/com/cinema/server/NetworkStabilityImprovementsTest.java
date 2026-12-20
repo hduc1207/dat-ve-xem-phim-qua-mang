@@ -43,12 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử xác minh các cải tiến ổn định mạng từ diem_yeu.md:
- * - 2.1: Truyền liên tục > 3 MB trên 1 kết nối TCP không bị SerializationFilter ngắt giữa chừng.
- * - 2.6: Virtual Threads phục vụ > 200 kết nối đồng thời nhẹ nhàng.
- * - 2.7: Lệnh chậm (INIT_PAYMENT) không chặn PING/PONG trên cùng kết nối.
- */
+/** Kiểm thử xác minh các cải tiến ổn định mạng từ diem_yeu.md: - 2.1: Truyền liên tục > 3 MB trên 1 kết nối TCP không bị SerializationFilter ngắt giữa chừng. */
 class NetworkStabilityImprovementsTest {
 
     @Test

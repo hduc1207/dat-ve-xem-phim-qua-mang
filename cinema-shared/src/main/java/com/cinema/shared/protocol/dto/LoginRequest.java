@@ -3,9 +3,7 @@ package com.cinema.shared.protocol.dto;
 import java.io.Serial;
 import java.io.Serializable;
 
-/**
- * Yêu cầu đăng nhập tài khoản khách hàng.
- */
+/** Yêu cầu đăng nhập tài khoản khách hàng. */
 public class LoginRequest implements Serializable {
 
     @Serial

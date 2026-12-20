@@ -18,9 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
-/**
- * HTTP Server nhúng (com.sun.net.httpserver) nhận trang quay về và webhook từ payOS.
- */
+/** HTTP Server nhúng (com.sun.net.httpserver) nhận trang quay về và webhook từ payOS. */
 public class PaymentCallbackServer implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentCallbackServer.class);
@@ -56,11 +54,7 @@ public class PaymentCallbackServer implements AutoCloseable {
         return httpServer != null ? httpServer.getAddress().getPort() : port;
     }
 
-    /**
-     * Trình duyệt của khách quay về đây sau khi thanh toán / hủy trên trang payOS.
-     * URL này KHÔNG có chữ ký nên không dùng để chốt vé: chỉ hiển thị thông báo. Việc chốt vé
-     * do Server tự hỏi payOS (hoặc webhook có chữ ký) đảm nhận.
-     */
+    /** Trình duyệt của khách quay về đây sau khi thanh toán / hủy trên trang payOS. */
     private void handlePayOsReturn(HttpExchange exchange) throws IOException {
         Map<String, String> q = parseQuery(exchange.getRequestURI().getRawQuery());
         boolean cancelled = "true".equalsIgnoreCase(q.get("cancel")) || "CANCELLED".equalsIgnoreCase(q.get("status"));
@@ -80,11 +74,7 @@ public class PaymentCallbackServer implements AutoCloseable {
         sendResponse(exchange, 200, "text/html; charset=UTF-8", html);
     }
 
-    /**
-     * payOS gọi webhook (POST JSON) khi có giao dịch. Chỉ hoạt động khi Server có địa chỉ public
-     * (ví dụ qua ngrok) và đã đăng ký URL trên my.payos.vn. Nếu không có, Server vẫn biết kết quả
-     * nhờ tự hỏi định kỳ (BookingService.pollPendingPayments).
-     */
+    /** payOS gọi webhook (POST JSON) khi có giao dịch. */
     private void handlePayOsWebhook(HttpExchange exchange) throws IOException {
         if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
             sendResponse(exchange, 405, "application/json", "{\"success\":false}");

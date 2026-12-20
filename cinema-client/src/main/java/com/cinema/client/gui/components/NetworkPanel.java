@@ -15,13 +15,7 @@ import java.awt.GridLayout;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 
-/**
- * Khung "Hoạt động mạng": cho thấy trực quan Client đang trao đổi gì với Server.
- *  - Trạng thái kết nối + độ trễ PING (ms) cập nhật liên tục.
- *  - Danh sách gói tin mới nhất:  →  gửi request,  ←  nhận response (kèm thời gian phản hồi),
- *    « PUSH  gói Server chủ động đẩy xuống (Server Push).
- * Mọi hàm chỉ được gọi trên EDT.
- */
+/** Khung "Hoạt động mạng": cho thấy trực quan Client đang trao đổi gì với Server. */
 public class NetworkPanel extends JPanel {
 
     private static final int MAX_ITEMS = 80;

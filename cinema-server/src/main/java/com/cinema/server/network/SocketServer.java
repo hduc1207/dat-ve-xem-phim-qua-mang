@@ -21,10 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 
-/**
- * Máy chủ TCP/TLS Socket sử dụng Virtual Threads (Java 24), giới hạn kết nối tối đa qua Semaphore
- * (TB-02, mục 2.6), hỗ trợ mã hóa TLS (mục 2.2) và giữ phiên chờ kết nối lại (mục 2.3).
- */
+/** Máy chủ TCP/TLS Socket sử dụng Virtual Threads (Java 24), giới hạn kết nối tối đa qua Semaphore (TB-02, mục 2.6), hỗ trợ mã hóa TLS (mục 2.2) và giữ phiên chờ kết nối lại (mục 2.3). */
 public class SocketServer implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(SocketServer.class);
@@ -128,10 +125,7 @@ public class SocketServer implements AutoCloseable {
         );
     }
 
-    /**
-     * Mở ServerSocket (hoặc SSLServerSocket nếu bật TLS) và khởi chạy luồng accept() ở nền.
-     * Sau khi hàm này trả về, getActualPort() luôn sẵn sàng nhận kết nối.
-     */
+    /** Mở ServerSocket (hoặc SSLServerSocket nếu bật TLS) và khởi chạy luồng accept() ở nền. */
     public synchronized void start() throws IOException {
         if (running) {
             return;

@@ -19,9 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Thao tác dữ liệu ghế ngồi theo suất chiếu và cập nhật trạng thái an toàn ở tầng SQL Server.
- */
+/** Thao tác dữ liệu ghế ngồi theo suất chiếu và cập nhật trạng thái an toàn ở tầng SQL Server. */
 public class SeatRepository {
 
     public record ShowtimeSeatStats(
@@ -71,9 +69,7 @@ public class SeatRepository {
         return seats;
     }
 
-    /**
-     * Đếm số ghế đang được clientId giữ trong cùng một suất chiếu (hỗ trợ giới hạn C-03).
-     */
+    /** Đếm số ghế đang được clientId giữ trong cùng một suất chiếu (hỗ trợ giới hạn C-03). */
     public int countActiveHoldsByClient(String showtimeId, String clientId) throws SQLException {
         if (db == null) {
             return (int) findByShowtimeId(showtimeId).stream()
@@ -95,9 +91,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Gia hạn thời gian giữ ghế khi khách bắt đầu thanh toán (C-04).
-     */
+    /** Gia hạn thời gian giữ ghế khi khách bắt đầu thanh toán (C-04). */
     public void extendSeatHold(Connection conn, String showtimeId, List<String> seatIds,
                                String clientId, Instant newExpiresAt) throws SQLException {
         if (newExpiresAt == null || seatIds == null || seatIds.isEmpty()) {
@@ -119,10 +113,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Giữ toàn bộ danh sách ghế theo nguyên tắc All-or-Nothing trong một SQL Transaction.
-     * Sắp xếp seatIds trước khi cập nhật để tránh deadlock khi 2 luồng đặt giao nhau.
-     */
+    /** Giữ toàn bộ danh sách ghế theo nguyên tắc All-or-Nothing trong một SQL Transaction. */
     public List<Seat> holdSeatsAtomically(String showtimeId, List<String> seatIds,
                                           String clientId, Instant expiresAt)
             throws SQLException, TicketSoldOutException {
@@ -170,9 +161,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Nhả một danh sách ghế cụ thể đang được giữ bởi chính clientId đó.
-     */
+    /** Nhả một danh sách ghế cụ thể đang được giữ bởi chính clientId đó. */
     public List<Seat> releaseSeats(String showtimeId, List<String> seatIds, String clientId) throws SQLException {
         List<String> sortedSeatIds = seatIds.stream().distinct().sorted().toList();
         String updateSql = """
@@ -210,9 +199,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Giải phóng toàn bộ ghế đang giữ của một Client trong một suất chiếu cụ thể (TB-01).
-     */
+    /** Giải phóng toàn bộ ghế đang giữ của một Client trong một suất chiếu cụ thể (TB-01). */
     public List<Seat> releaseSeatsHeldByClientForShowtime(String clientId, String showtimeId) throws SQLException {
         if (db == null) {
             return releaseSeatsHeldByClient(clientId).getOrDefault(showtimeId, List.of());
@@ -265,10 +252,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Truy vấn danh sách các suất chiếu hiện có ghế giữ đã hết hạn (TB-01).
-     * Trả về null nếu chạy với test stub không có DatabaseManager.
-     */
+    /** Truy vấn danh sách các suất chiếu hiện có ghế giữ đã hết hạn (TB-01). */
     public List<String> findShowtimeIdsWithExpiredHolds(Instant now) throws SQLException {
         if (db == null) {
             return null;
@@ -292,9 +276,7 @@ public class SeatRepository {
         return showtimeIds;
     }
 
-    /**
-     * Thu hồi ghế quá hạn cho duy nhất một suất chiếu để tránh khóa chéo toàn rạp (TB-01).
-     */
+    /** Thu hồi ghế quá hạn cho duy nhất một suất chiếu để tránh khóa chéo toàn rạp (TB-01). */
     public List<Seat> releaseExpiredHoldsForShowtime(String showtimeId, Instant now) throws SQLException {
         if (db == null) {
             return releaseExpiredHolds(now).getOrDefault(showtimeId, List.of());
@@ -347,9 +329,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Giải phóng toàn bộ ghế đang giữ của một Client khi Client bị ngắt kết nối đột ngột.
-     */
+    /** Giải phóng toàn bộ ghế đang giữ của một Client khi Client bị ngắt kết nối đột ngột. */
     public Map<String, List<Seat>> releaseSeatsHeldByClient(String clientId) throws SQLException {
         String selectSql = """
                 SELECT ShowtimeId, SeatId, RowLabel, RowIndex, ColIndex,
@@ -401,9 +381,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Giải phóng tất cả các ghế giữ quá hạn (HoldExpiresAt <= now) và trả về theo từng suất chiếu.
-     */
+    /** Giải phóng tất cả các ghế giữ quá hạn (HoldExpiresAt <= now) và trả về theo từng suất chiếu. */
     public Map<String, List<Seat>> releaseExpiredHolds(Instant now) throws SQLException {
         String selectSql = """
                 SELECT ShowtimeId, SeatId, RowLabel, RowIndex, ColIndex,
@@ -455,9 +433,7 @@ public class SeatRepository {
         }
     }
 
-    /**
-     * Chốt ghế từ HOLDING sang BOOKED trong cùng Transaction tạo đơn hàng & xuất vé.
-     */
+    /** Chốt ghế từ HOLDING sang BOOKED trong cùng Transaction tạo đơn hàng & xuất vé. */
     public List<Seat> markSeatsBooked(Connection conn, String showtimeId, List<String> seatIds,
                                       String clientId, Instant now)
             throws SQLException, SeatHoldExpiredException {
@@ -522,9 +498,7 @@ public class SeatRepository {
         return result;
     }
 
-    /**
-     * Thống kê tổng hợp trạng thái ghế theo từng suất chiếu phục vụ Server Dashboard.
-     */
+    /** Thống kê tổng hợp trạng thái ghế theo từng suất chiếu phục vụ Server Dashboard. */
     public List<ShowtimeSeatStats> getShowtimeSeatStats() throws SQLException {
         if (db == null) {
             return List.of();

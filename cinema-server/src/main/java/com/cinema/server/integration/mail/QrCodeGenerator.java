@@ -12,9 +12,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-/**
- * Sinh ảnh mã QR định dạng PNG bằng thư viện ZXing cho vé điện tử và thanh toán.
- */
+/** Sinh ảnh mã QR định dạng PNG bằng thư viện ZXing cho vé điện tử và thanh toán. */
 public final class QrCodeGenerator {
 
     private QrCodeGenerator() {

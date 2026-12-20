@@ -11,9 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/**
- * Truy vấn dữ liệu phim từ bảng dbo.Movies.
- */
+/** Truy vấn dữ liệu phim từ bảng dbo.Movies. */
 public class MovieRepository {
 
     private final DatabaseManager db;

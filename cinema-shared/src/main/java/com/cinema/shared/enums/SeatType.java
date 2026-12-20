@@ -1,8 +1,6 @@
 package com.cinema.shared.enums;
 
-/**
- * Phân loại hạng ghế trong phòng chiếu.
- */
+/** Phân loại hạng ghế trong phòng chiếu. */
 public enum SeatType {
     STANDARD("Ghế thường", 1.0),
     VIP("Ghế VIP", 1.25),

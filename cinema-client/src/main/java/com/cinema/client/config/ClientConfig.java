@@ -9,10 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Properties;
 
-/**
- * Nạp cấu hình kết nối TLS, Heartbeat và Auto-Reconnect cho Cinema Client từ {@code client.properties}
- * và biến môi trường hệ thống.
- */
+/** Nạp cấu hình kết nối TLS, Heartbeat và Auto-Reconnect cho Cinema Client từ {@code client.properties} và biến môi trường hệ thống. */
 public class ClientConfig {
 
     private static final String PROPERTIES_FILE = "client.properties";

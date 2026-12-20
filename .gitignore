@@ -33,3 +33,9 @@ desktop.ini
 
 # Công cụ AI (không thuộc mã nguồn đồ án)
 .agents/
+
+# Thư mục đóng gói để chép sang máy Client (sinh bởi scripts/dong-goi-client.ps1)
+dist/
+
+# File khóa tạm của Microsoft Office
+~$*

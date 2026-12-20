@@ -4,10 +4,7 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.time.Instant;
 
-/**
- * Gói tin chào mừng Server gửi ngay khi Client kết nối thành công,
- * giúp Client biết chính xác clientId của mình để nhận diện ghế mình đang giữ.
- */
+/** Gói tin chào mừng Server gửi ngay khi Client kết nối thành công, giúp Client biết chính xác clientId của mình để nhận diện ghế mình đang giữ. */
 public class WelcomeEvent implements Serializable {
 
     @Serial

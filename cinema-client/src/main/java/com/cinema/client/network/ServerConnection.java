@@ -34,13 +34,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * Quản lý kết nối TCP/TLS Socket từ Client lên Cinema Server.
- * Hỗ trợ:
- * - Mã hóa đường truyền TLS qua {@link SSLSocket} (mục 2.2)
- * - Heartbeat PING/PONG phát hiện kết nối half-open (mục 2.4)
- * - Tự động kết nối lại theo cấp số nhân và khôi phục phiên qua Session Token (mục 2.3)
- */
+/** Quản lý kết nối TCP/TLS Socket từ Client lên Cinema Server. */
 public class ServerConnection implements AutoCloseable {
 
     public interface PushHandler {

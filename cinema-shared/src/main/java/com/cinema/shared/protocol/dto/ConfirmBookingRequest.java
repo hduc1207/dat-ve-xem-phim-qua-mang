@@ -9,9 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Yêu cầu khởi tạo thanh toán cho các ghế khách đang tạm giữ.
- */
+/** Yêu cầu khởi tạo thanh toán cho các ghế khách đang tạm giữ. */
 public class ConfirmBookingRequest implements Serializable {
 
     @Serial

@@ -23,10 +23,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Properties;
 
-/**
- * Gửi email hóa đơn và vé điện tử kèm ảnh mã QR nhúng inline qua SMTP (Jakarta Mail / Angus).
- */
-public class EmailService {
+/** Gửi email hóa đơn và vé điện tử kèm ảnh mã QR nhúng inline qua SMTP (Jakarta Mail / Angus). */
+public class EmailService implements com.cinema.server.service.PasswordResetService.OtpSender {
 
     private static final Logger log = LoggerFactory.getLogger(EmailService.class);
     private static final DateTimeFormatter SHOWTIME_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
@@ -37,6 +35,7 @@ public class EmailService {
         this.config = config;
     }
 
+    @Override
     public boolean isConfigured() {
         return !config.getSmtpUsername().isBlank() && !config.getSmtpAppPassword().isBlank();
     }
@@ -51,18 +50,7 @@ public class EmailService {
             return;
         }
 
-        Properties props = new Properties();
-        props.put("mail.smtp.host", config.getSmtpHost());
-        props.put("mail.smtp.port", String.valueOf(config.getSmtpPort()));
-        props.put("mail.smtp.auth", String.valueOf(config.isSmtpAuth()));
-        props.put("mail.smtp.starttls.enable", String.valueOf(config.isSmtpStartTls()));
-
-        Session session = Session.getInstance(props, new Authenticator() {
-            @Override
-            protected PasswordAuthentication getPasswordAuthentication() {
-                return new PasswordAuthentication(config.getSmtpUsername(), config.getSmtpAppPassword());
-            }
-        });
+        Session session = createSession();
 
         try {
             MimeMessage message = new MimeMessage(session);
@@ -94,6 +82,45 @@ public class EmailService {
         } catch (MessagingException | UnsupportedEncodingException e) {
             log.error("Gửi email thất bại tới {}: {}", customer.getEmail(), e.getMessage());
         }
+    }
+
+    @Override
+    public void sendOtp(User user, String otp, long ttlMinutes) throws MessagingException, UnsupportedEncodingException {
+        MimeMessage message = new MimeMessage(createSession());
+        message.setFrom(new InternetAddress(config.getSmtpUsername(), config.getSmtpFromName(), "UTF-8"));
+        message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(user.getEmail()));
+        message.setSubject("[Cinema Ticket] Mã đặt lại mật khẩu", "UTF-8");
+        String html = """
+                <div style="font-family:Segoe UI,Arial,sans-serif;max-width:480px">
+                  <h2 style="color:#2F80ED">Đặt lại mật khẩu</h2>
+                  <p>Xin chào <b>%s</b>,</p>
+                  <p>Mã OTP để đặt lại mật khẩu tài khoản đặt vé xem phim của bạn là:</p>
+                  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;color:#27AE60">%s</p>
+                  <p>Mã có hiệu lực trong <b>%d phút</b> và chỉ dùng được một lần.</p>
+                  <p style="color:#888">Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này.</p>
+                </div>
+                """.formatted(escapeHtml(user.getFullName()), otp, ttlMinutes);
+        message.setContent(html, "text/html; charset=UTF-8");
+        Transport.send(message);
+        log.info("Đã gửi mã OTP đặt lại mật khẩu tới {}", user.getEmail());
+    }
+
+    private Session createSession() {
+        Properties props = new Properties();
+        props.put("mail.smtp.host", config.getSmtpHost());
+        props.put("mail.smtp.port", String.valueOf(config.getSmtpPort()));
+        props.put("mail.smtp.auth", String.valueOf(config.isSmtpAuth()));
+        props.put("mail.smtp.starttls.enable", String.valueOf(config.isSmtpStartTls()));
+        props.put("mail.smtp.connectiontimeout", "10000");
+        props.put("mail.smtp.timeout", "15000");
+        props.put("mail.smtp.writetimeout", "15000");
+
+        return Session.getInstance(props, new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                return new PasswordAuthentication(config.getSmtpUsername(), config.getSmtpAppPassword());
+            }
+        });
     }
 
     private String buildHtmlBody(User customer, BookingResultResponse booking) {

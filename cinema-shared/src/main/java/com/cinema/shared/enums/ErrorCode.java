@@ -1,8 +1,6 @@
 package com.cinema.shared.enums;
 
-/**
- * Mã lỗi chuẩn hóa dùng chung giữa Server và Client.
- */
+/** Mã lỗi chuẩn hóa dùng chung giữa Server và Client. */
 public enum ErrorCode {
     UNKNOWN_ERROR,
     INVALID_REQUEST,

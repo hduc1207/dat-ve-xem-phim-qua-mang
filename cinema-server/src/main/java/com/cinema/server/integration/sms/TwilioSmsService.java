@@ -17,10 +17,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.stream.Collectors;
 
-/**
- * Gửi SMS xác nhận vé qua Twilio REST API bằng java.net.http.HttpClient.
- * Nếu chưa cấu hình Twilio trong .env, tự động chuyển sang ghi log mô phỏng (không làm lỗi đơn hàng).
- */
+/** Gửi SMS xác nhận vé qua Twilio REST API bằng java.net.http.HttpClient. */
 public class TwilioSmsService implements SmsService {
 
     private static final Logger log = LoggerFactory.getLogger(TwilioSmsService.class);

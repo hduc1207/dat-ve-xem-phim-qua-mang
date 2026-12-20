@@ -6,9 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Yêu cầu tạm giữ một hoặc nhiều ghế trong một suất chiếu (bước 1 của luồng đặt vé).
- */
+/** Yêu cầu tạm giữ một hoặc nhiều ghế trong một suất chiếu (bước 1 của luồng đặt vé). */
 public class HoldSeatRequest implements Serializable {
 
     @Serial

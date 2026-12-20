@@ -19,6 +19,7 @@ import com.cinema.shared.protocol.dto.HoldSeatResponse;
 import com.cinema.shared.protocol.dto.LoginRequest;
 import com.cinema.shared.protocol.dto.PaymentInitResponse;
 import com.cinema.shared.protocol.dto.RegisterRequest;
+import com.cinema.shared.protocol.dto.ResetPasswordRequest;
 import com.cinema.shared.protocol.dto.ReleaseSeatRequest;
 import com.cinema.shared.protocol.dto.ResumeSessionRequest;
 import com.cinema.shared.protocol.dto.ResumeSessionResponse;
@@ -42,11 +43,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 
-/**
- * Luồng xử lý riêng cho từng kết nối Client qua TCP Socket.
- * - Tách luồng ghi trên Virtual Thread với hàng đợi riêng (TB-03).
- * - Tách xử lý lệnh nặng sang Virtual Thread để lệnh chậm không chặn PING (mục 2.7).
- */
+/** Luồng xử lý riêng cho từng kết nối Client qua TCP Socket. */
 public class ClientHandler implements Runnable {
 
     private static final Logger log = LoggerFactory.getLogger(ClientHandler.class);
@@ -224,8 +221,7 @@ public class ClientHandler implements Runnable {
     }
 
     private void dispatchIncomingRequest(Message request) {
-        // Phản hồi PING, RESUME_SESSION hoặc lỗi thiếu MessageType ngay trên luồng đọc
-        // để giữ thứ tự khôi phục phiên và không bị trễ bởi lệnh chậm
+        // Phản hồi PING, RESUME_SESSION hoặc lỗi thiếu MessageType ngay trên luồng đọc để giữ thứ tự khôi phục phiên và không bị trễ bởi lệnh chậm
         if (request.getType() == MessageType.RESUME_SESSION) {
             handleResumeSessionInline(request);
             return;
@@ -253,7 +249,9 @@ public class ClientHandler implements Runnable {
                 if (!active || socket.isClosed()) {
                     return;
                 }
+                String userBefore = authenticatedUser != null ? authenticatedUser.getEmail() : null;
                 Message response = processRequest(request);
+                recordActivity(request, response, userBefore);
                 if (response != null) {
                     sendMessageSafely(response);
                 }
@@ -292,10 +290,21 @@ public class ClientHandler implements Runnable {
                     yield Message.ok(requestId, type, new AuthResponse(loggedIn, clientId, sessionToken));
                 }
 
+                case FORGOT_PASSWORD -> {
+                    ensureAuthService();
+                    String email = requirePayload(request, String.class);
+                    yield Message.ok(requestId, type, authService.requestPasswordReset(email, getRemoteIp()));
+                }
+
+                case RESET_PASSWORD -> {
+                    ensureAuthService();
+                    ResetPasswordRequest resetReq = requirePayload(request, ResetPasswordRequest.class);
+                    authService.resetPassword(resetReq);
+                    yield Message.ok(requestId, type, "Đã đặt lại mật khẩu. Hãy đăng nhập bằng mật khẩu mới.");
+                }
+
                 case LOGOUT -> {
                     // Sửa lỗi #2: nhả toàn bộ ghế đang giữ của phiên này trước khi đăng xuất.
-                    // Việc nhả ghế kích hoạt onSeatsReleased -> các đơn chờ thanh toán dùng ghế đó bị hủy,
-                    // nên người đăng nhập tiếp theo trên cùng cửa sổ không "thừa kế" ghế/đơn của người trước.
                     ticketManager.releaseAllSeatsForClient(clientId);
                     this.authenticatedUser = null;
                     this.sessionToken = null;
@@ -383,6 +392,58 @@ public class ClientHandler implements Runnable {
         }
     }
 
+    private void recordActivity(Message request, Message response, String userBefore) {
+        try {
+            if (response == null) {
+                return;
+            }
+            String action = describe(request, response);
+            if (action == null) {
+                return;
+            }
+            String user = authenticatedUser != null ? authenticatedUser.getEmail() : userBefore;
+            String error = response.isSuccess() ? null : response.getErrorMessage();
+            sessionRegistry.getActivityMonitor().recordAction(clientId, user, action, error);
+        } catch (RuntimeException e) {
+            log.debug("[{}] Không ghi được nhật ký hoạt động: {}", clientId, e.getMessage());
+        }
+    }
+
+    private static String describe(Message request, Message response) {
+        Object p = request.getPayload();
+        Object r = response.isSuccess() ? response.getPayload() : null;
+        MessageType type = request.getType();
+        if (type == null) {
+            return null;
+        }
+        return switch (type) {
+            case LOGIN -> "Đăng nhập" + (p instanceof LoginRequest l ? " " + l.getEmail() : "");
+            case REGISTER -> "Đăng ký tài khoản" + (p instanceof RegisterRequest rr ? " " + rr.getEmail() : "");
+            case FORGOT_PASSWORD -> "Quên mật khẩu: xin mã OTP cho " + p;
+            case RESET_PASSWORD -> "Đặt lại mật khẩu bằng OTP"
+                    + (p instanceof ResetPasswordRequest rp ? " cho " + rp.getEmail() : "");
+            case LOGOUT -> "Đăng xuất";
+            case GET_MOVIES -> "Xem danh sách phim";
+            case GET_SHOWTIMES -> "Xem suất chiếu của phim " + p;
+            case GET_SEATS -> "Xem sơ đồ ghế suất " + p;
+            case HOLD_SEATS -> p instanceof HoldSeatRequest h
+                    ? "Giữ ghế " + String.join(", ", h.getSeatIds()) + " (suất " + h.getShowtimeId() + ")"
+                    : "Giữ ghế";
+            case RELEASE_SEATS -> p instanceof ReleaseSeatRequest h
+                    ? "Nhả ghế " + String.join(", ", h.getSeatIds()) + " (suất " + h.getShowtimeId() + ")"
+                    : "Nhả ghế";
+            case INIT_PAYMENT -> "Bấm thanh toán"
+                    + (p instanceof ConfirmBookingRequest c ? " ghế " + String.join(", ", c.getSeatIds()) : "")
+                    + (r instanceof PaymentInitResponse init ? " -> đơn " + init.getBookingId() : "");
+            case CHECK_PAYMENT_STATUS -> "Kiểm tra thanh toán đơn " + p
+                    + (r instanceof BookingResultResponse b ? " -> " + b.getStatus() : "");
+            case CANCEL_BOOKING -> "Hủy đơn " + p
+                    + (Boolean.FALSE.equals(r) ? " (không hủy được)" : "");
+            case GET_MY_BOOKINGS -> "Xem đơn của tôi";
+            default -> null;
+        };
+    }
+
     private <T> T requirePayload(Message request, Class<T> clazz) throws InvalidBookingException {
         T payload = request.getPayloadAs(clazz);
         if (payload == null) {
@@ -409,10 +470,7 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    /**
-     * Đẩy gói tin vào hàng đợi gửi riêng của Client (non-blocking).
-     * Nếu Client quá chậm làm đầy hàng đợi -> ngắt kết nối Client đó để bảo vệ toàn hệ thống (TB-03).
-     */
+    /** Đẩy gói tin vào hàng đợi gửi riêng của Client (non-blocking). */
     public boolean sendMessageSafely(Message message) {
         if (!active || socket.isClosed() || message == null) {
             return false;

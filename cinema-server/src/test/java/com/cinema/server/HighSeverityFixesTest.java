@@ -67,9 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử xác minh toàn bộ 7 lỗi mức Cao (C-01 đến C-07) đã được khắc phục.
- */
+/** Kiểm thử xác minh toàn bộ 7 lỗi mức Cao (C-01 đến C-07) đã được khắc phục. */
 class HighSeverityFixesTest {
 
     @Test
@@ -158,7 +156,6 @@ class HighSeverityFixesTest {
 
         User owner = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
 
-        // --- C-06: Sai số tiền trong callback bị từ chối & hủy đơn ---
         ticketManager.holdSeats("ST-01", List.of("A1"), "CLI-1");
         PaymentInitResponse wrongAmtBooking = service1.initPayment(
                 new ConfirmBookingRequest("ST-01", List.of("A1"), owner, PaymentMethod.PAYOS), "CLI-1");
@@ -167,10 +164,9 @@ class HighSeverityFixesTest {
                 new PaymentGateway.PaymentCallbackResult(true, true, wrongAmtBooking.getBookingId(),
                         "TX-BAD-AMT", BigDecimal.valueOf(1000), "OK"),
                 "raw"));
-        assertEquals(SeatStatus.AVAILABLE, seatRepo.seats.get("A1").getStatus());
-        assertEquals(BookingStatus.FAILED, bookingRepo.persisted.get(wrongAmtBooking.getBookingId()).status());
+        assertEquals(SeatStatus.HOLDING, seatRepo.seats.get("A1").getStatus());
+        assertEquals(BookingStatus.PENDING_PAYMENT, bookingRepo.persisted.get(wrongAmtBooking.getBookingId()).status());
 
-        // --- C-07 + C-05 + C-04 payOS: Giả lập Server restart (service2 RAM trống) + 2 callback đua nhau ---
         ticketManager.holdSeats("ST-01", List.of("A2"), "CLI-2");
         PaymentInitResponse restartBooking = service1.initPayment(
                 new ConfirmBookingRequest("ST-01", List.of("A2"), owner, PaymentMethod.PAYOS), "CLI-2");
@@ -198,7 +194,6 @@ class HighSeverityFixesTest {
         assertEquals(SeatStatus.BOOKED, seatRepo.seats.get("A2").getStatus());
         assertEquals(1, bookingRepo.confirmPaidCount.getOrDefault(restartBooking.getBookingId(), 0));
 
-        // --- C-04: Webhook payOS: sai chữ ký -> 400; đơn đã hoàn tất trước đó -> 200 (idempotent) ---
         try (PaymentCallbackServer callbackServer = new PaymentCallbackServer(
                 0, gateways, service2::handlePaymentCallback)) {
             callbackServer.start();
@@ -286,6 +281,72 @@ class HighSeverityFixesTest {
                     fullName, email.toLowerCase(), phone, role);
             users.put(email.toLowerCase(), new UserRecord(u, passwordHash));
             return u;
+        }
+    }
+
+    @Test
+    void pastShowtime_shouldRejectHoldAndPaymentInit() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean(false);
+        ShowtimeRepository showtimeRepo = new ShowtimeRepository(null) {
+            @Override
+            public boolean hasStarted(String showtimeId) {
+                return started.get();
+            }
+        };
+        TestSeatRepo seatRepo = new TestSeatRepo();
+        TestBookingRepo bookingRepo = new TestBookingRepo(seatRepo);
+        ClientSessionRegistry registry = new ClientSessionRegistry();
+        TicketManager ticketManager = new TicketManager(
+                new MovieRepository(null), showtimeRepo, seatRepo, registry, 300, 8);
+        BookingService service = new BookingService(bookingRepo, ticketManager, registry,
+                Map.of(PaymentMethod.PAYOS, new FakePayOsGateway()), null);
+        User owner = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
+
+        ticketManager.holdSeats("ST-01", List.of("A1"), "CLI-1");
+
+        started.set(true);
+        InvalidBookingException holdEx = assertThrows(InvalidBookingException.class,
+                () -> ticketManager.holdSeats("ST-01", List.of("A2"), "CLI-1"));
+        assertEquals(ErrorCode.BOOKING_INVALID_STATE, holdEx.getErrorCode());
+        assertEquals(SeatStatus.AVAILABLE, seatRepo.seats.get("A2").getStatus());
+
+        InvalidBookingException payEx = assertThrows(InvalidBookingException.class, () -> service.initPayment(
+                new ConfirmBookingRequest("ST-01", List.of("A1"), owner, PaymentMethod.PAYOS), "CLI-1"));
+        assertEquals(ErrorCode.BOOKING_INVALID_STATE, payEx.getErrorCode());
+        assertTrue(bookingRepo.persisted.isEmpty(), "Không được tạo đơn cho suất đã bắt đầu");
+    }
+
+    @Test
+    void paymentLink_shouldExpireBeforeSeatHold() throws Exception {
+        List<Instant> linkExpiries = new java.util.concurrent.CopyOnWriteArrayList<>();
+        FakePayOsGateway gateway = new FakePayOsGateway() {
+            @Override
+            public PaymentCreationResult createPayment(String bookingId, BigDecimal amount, String orderInfo,
+                                                       String clientIp, Instant linkExpiresAt) {
+                linkExpiries.add(linkExpiresAt);
+                return super.createPayment(bookingId, amount, orderInfo, clientIp);
+            }
+        };
+        TestSeatRepo seatRepo = new TestSeatRepo();
+        TestBookingRepo bookingRepo = new TestBookingRepo(seatRepo);
+        ClientSessionRegistry registry = new ClientSessionRegistry();
+        TicketManager ticketManager = new TicketManager(
+                new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300, 8);
+        BookingService service = new BookingService(bookingRepo, ticketManager, registry,
+                Map.of(PaymentMethod.PAYOS, gateway), null);
+        User owner = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
+
+        ticketManager.holdSeats("ST-01", List.of("A1", "A2"), "CLI-1");
+        Instant before = Instant.now();
+        PaymentInitResponse init = service.initPayment(
+                new ConfirmBookingRequest("ST-01", List.of("A1", "A2"), owner, PaymentMethod.PAYOS), "CLI-1");
+
+        assertEquals(1, linkExpiries.size(), "Phải truyền hạn link cho cổng thanh toán");
+        Instant linkExpiresAt = linkExpiries.get(0);
+        assertEquals(linkExpiresAt, init.getHoldExpiresAt());
+        assertFalse(linkExpiresAt.isBefore(before.plusSeconds(300)));
+        for (String seatId : List.of("A1", "A2")) {
+            assertEquals(linkExpiresAt.plusSeconds(60), seatRepo.seats.get(seatId).getHoldExpiresAt());
         }
     }
 

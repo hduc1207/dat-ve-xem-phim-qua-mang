@@ -28,13 +28,7 @@ import java.util.Map;
 import java.util.Scanner;
 import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * Ứng dụng Console tương tác của Cinema Client phục vụ demo trực tiếp trước khi
- * dựng GUI Swing:
- * hỗ trợ tự tìm Server trong mạng LAN (UDP), kết nối TLS, đăng ký/đăng nhập
- * (Session Token),
- * xem sơ đồ ghế realtime, giữ/nhả ghế, thanh toán và quan sát Auto-Reconnect.
- */
+/** Ứng dụng Console tương tác của Cinema Client phục vụ demo trực tiếp trước khi dựng GUI Swing: hỗ trợ tự tìm Server trong mạng LAN (UDP), kết nối TLS, đăng ký/đăng nhập (Session Token), xem sơ đồ ghế realtime, giữ/nhả ghế, thanh toán và quan sát Auto-Reconnect. */
 public class ClientApplication {
 
     static {

@@ -62,10 +62,7 @@ class PaymentAndNotificationIntegrationTest {
         assertThrows(CinemaException.class, () -> PayOsGateway.toOrderCode("BK-SLOW"));
     }
 
-    /**
-     * Dựng HTTP server giả đóng vai payOS để kiểm tra: header xác thực, chữ ký HMAC-SHA256 của yêu cầu
-     * tạo link, cách đọc trạng thái (chờ / đã trả đủ / đã hủy) và xử lý mã lỗi.
-     */
+    /** Dựng HTTP server giả đóng vai payOS để kiểm tra: header xác thực, chữ ký HMAC-SHA256 của yêu cầu tạo link, cách đọc trạng thái (chờ / đã trả đủ / đã hủy) và xử lý mã lỗi. */
     @Test
     void shouldTalkToPayOsApiWithSignedRequestsAndReadPaymentStatus() throws Exception {
         String checksumKey = "CHECKSUM_FOR_TEST";
@@ -123,6 +120,15 @@ class PaymentAndNotificationIntegrationTest {
             assertTrue(paid.validSignature());
             assertTrue(paid.success());
             assertEquals(0, BigDecimal.valueOf(180000).compareTo(paid.paidAmount()));
+
+            statusJson.set("{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"PENDING\",\"amount\":180000,\"amountPaid\":null}}");
+            assertTrue(gateway.queryPayment("BK-0F26CC8C").isEmpty());
+            statusJson.set("{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"PENDING\"}}");
+            assertTrue(gateway.queryPayment("BK-0F26CC8C").isEmpty());
+
+            CinemaException fraction = assertThrows(CinemaException.class,
+                    () -> gateway.createPayment("BK-0F26CC8C", new BigDecimal("2500.50"), null, null));
+            assertEquals(ErrorCode.PAYMENT_FAILED, fraction.getErrorCode());
 
             // 4. Khách hủy trên trang payOS -> thất bại
             statusJson.set("{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"CANCELLED\",\"amount\":180000,\"amountPaid\":0}}");

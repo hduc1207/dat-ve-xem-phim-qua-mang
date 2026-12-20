@@ -25,9 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử xác minh 4 mục mức Thấp (T-01 đến T-04).
- */
+/** Kiểm thử xác minh 4 mục mức Thấp (T-01 đến T-04). */
 class LowSeverityFixesTest {
 
     @Test

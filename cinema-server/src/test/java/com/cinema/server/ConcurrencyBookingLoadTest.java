@@ -45,9 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Kiểm thử chịu tải & tranh chấp (Race Condition) qua TCP Socket thật.
- */
+/** Kiểm thử chịu tải & tranh chấp (Race Condition) qua TCP Socket thật. */
 class ConcurrencyBookingLoadTest {
 
     private SocketServer server;
@@ -231,10 +229,6 @@ class ConcurrencyBookingLoadTest {
         }
     }
 
-    // =========================================================================
-    // Helper TCP Client & In-Memory Test Repositories (Không cần SQL Server)
-    // =========================================================================
-
     private static final class TestTcpClient implements AutoCloseable {
         private final String senderId;
         private final Socket socket;
@@ -294,10 +288,7 @@ class ConcurrencyBookingLoadTest {
         }
     }
 
-    /**
-     * Cố tình KHÔNG đồng bộ bên trong để chứng minh khóa synchronized của TicketManager
-     * thực sự ngăn chặn Race Condition (có độ trễ nhỏ giữa bước kiểm tra và cập nhật).
-     */
+    /** Cố tình KHÔNG đồng bộ bên trong để chứng minh khóa synchronized của TicketManager thực sự ngăn chặn Race Condition (có độ trễ nhỏ giữa bước kiểm tra và cập nhật). */
     private static final class InMemorySeatRepo extends SeatRepository {
         private final Map<String, Seat> seats = new LinkedHashMap<>();
 

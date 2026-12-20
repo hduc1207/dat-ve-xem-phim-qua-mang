@@ -5,9 +5,7 @@ import com.cinema.shared.enums.ErrorCode;
 import java.io.Serial;
 import java.util.List;
 
-/**
- * Ném ra khi một hoặc nhiều ghế khách chọn đã bị người khác giữ hoặc đặt mất.
- */
+/** Ném ra khi một hoặc nhiều ghế khách chọn đã bị người khác giữ hoặc đặt mất. */
 public class TicketSoldOutException extends CinemaException {
 
     @Serial

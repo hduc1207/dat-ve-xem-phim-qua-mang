@@ -1,8 +1,6 @@
 package com.cinema.shared.enums;
 
-/**
- * Trạng thái của một ghế trong một suất chiếu cụ thể.
- */
+/** Trạng thái của một ghế trong một suất chiếu cụ thể. */
 public enum SeatStatus {
     /** Ghế còn trống, có thể chọn giữ. */
     AVAILABLE,

@@ -8,9 +8,7 @@ import com.formdev.flatlaf.FlatDarkLaf;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
-/**
- * Điểm khởi chạy giao diện đồ họa (Swing + FlatLaf) của Cinema Client.
- */
+/** Điểm khởi chạy giao diện đồ họa (Swing + FlatLaf) của Cinema Client. */
 public class ClientGuiApplication {
 
     static {

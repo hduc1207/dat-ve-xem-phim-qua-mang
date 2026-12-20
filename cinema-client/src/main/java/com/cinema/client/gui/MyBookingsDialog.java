@@ -19,10 +19,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Hộp thoại "Đơn của tôi": liệt kê các đơn đã đặt (lệnh mới GET_MY_BOOKINGS),
- * cho phép xem vé (CHECK_PAYMENT_STATUS) và hủy đơn đang chờ thanh toán (CANCEL_BOOKING).
- */
+/** Hộp thoại "Đơn của tôi": liệt kê các đơn đã đặt (lệnh mới GET_MY_BOOKINGS), cho phép xem vé (CHECK_PAYMENT_STATUS) và hủy đơn đang chờ thanh toán (CANCEL_BOOKING). */
 public class MyBookingsDialog extends JDialog {
 
     private static final String[] COLUMNS = {
@@ -88,7 +85,7 @@ public class MyBookingsDialog extends JDialog {
                         UiUtils.dateTime(b.getShowtimeStart()),
                         b.getSeatIds(),
                         UiUtils.money(b.getTotalAmount()),
-                        b.getPaymentMethod(),
+                        b.getPaymentMethod() != null ? b.getPaymentMethod().getDisplayName() : "Phương thức cũ",
                         statusText(b.getStatus()),
                         b.getCreatedAt() != null ? CREATED_FMT.format(b.getCreatedAt()) : ""
                 });

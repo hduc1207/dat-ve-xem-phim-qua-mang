@@ -13,11 +13,7 @@ import java.awt.Window;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Thông báo nhỏ hiện ở góc dưới bên phải cửa sổ, tự mờ dần và biến mất sau vài giây
- * (không chặn người dùng như JOptionPane). Nhiều thông báo sẽ xếp chồng lên nhau.
- * Chỉ được gọi trên luồng giao diện (EDT).
- */
+/** Thông báo nhỏ hiện ở góc dưới bên phải cửa sổ, tự mờ dần và biến mất sau vài giây (không chặn người dùng như JOptionPane). */
 public final class Toast {
 
     private static final int SHOW_MS = 3500;

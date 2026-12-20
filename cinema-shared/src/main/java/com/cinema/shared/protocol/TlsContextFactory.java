@@ -17,10 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Tiện ích khởi tạo {@link SSLContext} và cấu hình giao thức TLS (TLSv1.3 / TLSv1.2)
- * cho cả {@link SSLServerSocket} phía Server và {@link SSLSocket} phía Client (mục 2.2).
- */
+/** Tiện ích khởi tạo {@link SSLContext} và cấu hình giao thức TLS (TLSv1.3 / TLSv1.2) cho cả {@link SSLServerSocket} phía Server và {@link SSLSocket} phía Client (mục 2.2). */
 public final class TlsContextFactory {
 
     private static final String DEFAULT_KEYSTORE_TYPE = "PKCS12";
