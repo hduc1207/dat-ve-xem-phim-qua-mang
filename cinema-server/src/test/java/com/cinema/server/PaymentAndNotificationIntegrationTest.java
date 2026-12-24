@@ -130,9 +130,16 @@ class PaymentAndNotificationIntegrationTest {
                     () -> gateway.createPayment("BK-0F26CC8C", new BigDecimal("2500.50"), null, null));
             assertEquals(ErrorCode.PAYMENT_FAILED, fraction.getErrorCode());
 
-            // 4. Khách hủy trên trang payOS -> thất bại
+            // 4. Khách hủy trên trang payOS -> thất bại ngay (linkExpired=false); link hết hạn -> linkExpired=true
             statusJson.set("{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"CANCELLED\",\"amount\":180000,\"amountPaid\":0}}");
-            assertFalse(gateway.queryPayment("BK-0F26CC8C").orElseThrow().success());
+            PaymentGateway.PaymentCallbackResult cancelled = gateway.queryPayment("BK-0F26CC8C").orElseThrow();
+            assertFalse(cancelled.success());
+            assertFalse(cancelled.linkExpired());
+
+            statusJson.set("{\"code\":\"00\",\"desc\":\"success\",\"data\":{\"status\":\"EXPIRED\",\"amount\":180000,\"amountPaid\":0}}");
+            PaymentGateway.PaymentCallbackResult expired = gateway.queryPayment("BK-0F26CC8C").orElseThrow();
+            assertFalse(expired.success());
+            assertTrue(expired.linkExpired());
 
             // 5. payOS trả mã lỗi -> CinemaException PAYMENT_FAILED
             CinemaException err = assertThrows(CinemaException.class,

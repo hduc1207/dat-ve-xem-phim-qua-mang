@@ -139,9 +139,13 @@ public class PayOsGateway implements PaymentGateway {
             return Optional.of(new PaymentCallbackResult(true, true, bookingId,
                     "PAYOS-" + orderCode, BigDecimal.valueOf(amountPaid), "Đã nhận chuyển khoản qua payOS"));
         }
-        if ("CANCELLED".equalsIgnoreCase(status) || "EXPIRED".equalsIgnoreCase(status)) {
-            return Optional.of(new PaymentCallbackResult(true, false, bookingId,
-                    "PAYOS-" + orderCode, null, "Link thanh toán payOS đã " + status));
+        if ("CANCELLED".equalsIgnoreCase(status)) {
+            return Optional.of(new PaymentCallbackResult(true, false, false, bookingId,
+                    "PAYOS-" + orderCode, null, "Link thanh toán payOS đã CANCELLED"));
+        }
+        if ("EXPIRED".equalsIgnoreCase(status)) {
+            return Optional.of(new PaymentCallbackResult(true, false, true, bookingId,
+                    "PAYOS-" + orderCode, null, "Link thanh toán payOS đã EXPIRED"));
         }
         return Optional.empty(); // PENDING / PROCESSING: chờ tiếp
     }

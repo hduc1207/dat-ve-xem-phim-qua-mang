@@ -14,12 +14,18 @@ public interface PaymentGateway {
     record PaymentCreationResult(String paymentUrl, String qrData, String transactionRef) {
     }
 
-    record PaymentCallbackResult(boolean validSignature, boolean success,
+    record PaymentCallbackResult(boolean validSignature, boolean success, boolean linkExpired,
                                  String bookingId, String transactionCode,
                                  BigDecimal paidAmount, String message) {
         public PaymentCallbackResult(boolean validSignature, boolean success,
+                                     String bookingId, String transactionCode,
+                                     BigDecimal paidAmount, String message) {
+            this(validSignature, success, false, bookingId, transactionCode, paidAmount, message);
+        }
+
+        public PaymentCallbackResult(boolean validSignature, boolean success,
                                      String bookingId, String transactionCode, String message) {
-            this(validSignature, success, bookingId, transactionCode, null, message);
+            this(validSignature, success, false, bookingId, transactionCode, null, message);
         }
     }
 

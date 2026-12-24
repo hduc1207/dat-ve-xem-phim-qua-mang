@@ -342,49 +342,54 @@ IF NOT EXISTS (SELECT 1 FROM dbo.CinemaRooms WHERE RoomId = 'ROOM-04')
     VALUES ('ROOM-04', N'Phòng Chiếu 04 (VIP Gold)', 4, 6);
 GO
 
--- 3.4. Suất chiếu (10 suất chiếu)
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-01')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-01', 'MOV-01', 'ROOM-01', '2026-12-24 19:30:00', 90000);
+-- 3.4. Suất chiếu (20 suất chiếu dùng ngày động theo GETDATE(), chạy lại sẽ tự gia hạn các suất đã qua giờ)
+DECLARE @BaseDate DATETIME2(0) = CAST(CAST(GETDATE() AS DATE) AS DATETIME2(0));
+DECLARE @ShowtimeSeed TABLE (
+    ShowtimeId VARCHAR(50)    NOT NULL,
+    MovieId    VARCHAR(50)    NOT NULL,
+    RoomId     VARCHAR(50)    NOT NULL,
+    StartTime  DATETIME2(0)   NOT NULL,
+    BasePrice  DECIMAL(18, 2) NOT NULL
+);
 
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-02')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-02', 'MOV-01', 'ROOM-01', '2026-12-24 22:15:00', 100000);
+INSERT INTO @ShowtimeSeed (ShowtimeId, MovieId, RoomId, StartTime, BasePrice) VALUES
+    ('ST-01', 'MOV-01', 'ROOM-01', DATEADD(MINUTE, 19 * 60 + 30, DATEADD(DAY, 1, @BaseDate)),  90000),
+    ('ST-02', 'MOV-01', 'ROOM-01', DATEADD(MINUTE, 22 * 60 + 15, DATEADD(DAY, 1, @BaseDate)), 100000),
+    ('ST-03', 'MOV-02', 'ROOM-02', DATEADD(MINUTE, 20 * 60 +  0, DATEADD(DAY, 1, @BaseDate)),  80000),
+    ('ST-04', 'MOV-03', 'ROOM-02', DATEADD(MINUTE, 18 * 60 +  0, DATEADD(DAY, 2, @BaseDate)),  75000),
+    ('ST-05', 'MOV-04', 'ROOM-03', DATEADD(MINUTE, 19 * 60 +  0, DATEADD(DAY, 2, @BaseDate)),  85000),
+    ('ST-06', 'MOV-04', 'ROOM-04', DATEADD(MINUTE, 20 * 60 + 30, DATEADD(DAY, 3, @BaseDate)),  95000),
+    ('ST-07', 'MOV-05', 'ROOM-01', DATEADD(MINUTE, 19 * 60 + 30, DATEADD(DAY, 3, @BaseDate)), 110000),
+    ('ST-08', 'MOV-05', 'ROOM-03', DATEADD(MINUTE, 21 * 60 +  0, DATEADD(DAY, 4, @BaseDate)), 105000),
+    ('ST-09', 'MOV-06', 'ROOM-02', DATEADD(MINUTE, 17 * 60 + 30, DATEADD(DAY, 4, @BaseDate)),  75000),
+    ('ST-10', 'MOV-02', 'ROOM-04', DATEADD(MINUTE, 20 * 60 +  0, DATEADD(DAY, 4, @BaseDate)),  90000),
+    ('ST-11', 'MOV-03', 'ROOM-02', DATEADD(MINUTE, 15 * 60 +  0, DATEADD(DAY, 1, @BaseDate)),  75000),
+    ('ST-12', 'MOV-06', 'ROOM-04', DATEADD(MINUTE, 18 * 60 + 30, DATEADD(DAY, 1, @BaseDate)),  85000),
+    ('ST-13', 'MOV-02', 'ROOM-03', DATEADD(MINUTE, 20 * 60 + 30, DATEADD(DAY, 1, @BaseDate)),  90000),
+    ('ST-14', 'MOV-01', 'ROOM-01', DATEADD(MINUTE, 16 * 60 +  0, DATEADD(DAY, 2, @BaseDate)),  90000),
+    ('ST-15', 'MOV-05', 'ROOM-01', DATEADD(MINUTE, 19 * 60 + 30, DATEADD(DAY, 2, @BaseDate)), 110000),
+    ('ST-16', 'MOV-06', 'ROOM-04', DATEADD(MINUTE, 20 * 60 +  0, DATEADD(DAY, 2, @BaseDate)),  85000),
+    ('ST-17', 'MOV-03', 'ROOM-02', DATEADD(MINUTE, 17 * 60 + 30, DATEADD(DAY, 3, @BaseDate)),  75000),
+    ('ST-18', 'MOV-01', 'ROOM-03', DATEADD(MINUTE, 19 * 60 +  0, DATEADD(DAY, 3, @BaseDate)),  95000),
+    ('ST-19', 'MOV-04', 'ROOM-04', DATEADD(MINUTE, 19 * 60 + 30, DATEADD(DAY, 5, @BaseDate)),  95000),
+    ('ST-20', 'MOV-02', 'ROOM-01', DATEADD(MINUTE, 20 * 60 + 15, DATEADD(DAY, 5, @BaseDate)),  95000);
 
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-03')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-03', 'MOV-02', 'ROOM-02', '2026-12-24 20:00:00', 80000);
+INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
+SELECT s.ShowtimeId, s.MovieId, s.RoomId, s.StartTime, s.BasePrice
+FROM @ShowtimeSeed s
+WHERE NOT EXISTS (
+    SELECT 1 FROM dbo.Showtimes t WHERE t.ShowtimeId = s.ShowtimeId
+);
 
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-04')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-04', 'MOV-03', 'ROOM-02', '2026-12-25 18:00:00', 75000);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-05')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-05', 'MOV-04', 'ROOM-03', '2026-12-25 19:00:00', 85000);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-06')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-06', 'MOV-04', 'ROOM-04', '2026-12-26 20:30:00', 95000);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-07')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-07', 'MOV-05', 'ROOM-01', '2026-12-26 19:30:00', 110000);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-08')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-08', 'MOV-05', 'ROOM-03', '2026-12-27 21:00:00', 105000);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-09')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-09', 'MOV-06', 'ROOM-02', '2026-12-27 17:30:00', 75000);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.Showtimes WHERE ShowtimeId = 'ST-10')
-    INSERT INTO dbo.Showtimes (ShowtimeId, MovieId, RoomId, StartTime, BasePrice)
-    VALUES ('ST-10', 'MOV-02', 'ROOM-04', '2026-12-27 20:00:00', 90000);
+-- Nếu suất mẫu đã qua giờ chiếu hiện tại, tự dời sang lịch tương lai mới
+UPDATE t
+SET t.StartTime = s.StartTime
+FROM dbo.Showtimes t
+JOIN @ShowtimeSeed s ON t.ShowtimeId = s.ShowtimeId
+WHERE t.StartTime <= GETDATE();
 GO
 
--- 3.5. Tự sinh sơ đồ ghế cho tất cả các suất chiếu chưa có ghế (320 ghế)
+-- 3.5. Tự sinh sơ đồ ghế cho tất cả các suất chiếu chưa có ghế (20 suất -> 640 ghế)
 -- Quy ước: Hàng A-B: STANDARD (x1.0), Hàng C-D: VIP (x1.25), Hàng E: COUPLE (x2.0)
 DECLARE @ShowtimeId VARCHAR(50), @TotalRows INT, @TotalCols INT, @BasePrice DECIMAL(18,2);
 
@@ -490,3 +495,5 @@ UNION ALL SELECT 'Bookings',      COUNT(*) FROM dbo.Bookings
 UNION ALL SELECT 'Tickets',       COUNT(*) FROM dbo.Tickets
 UNION ALL SELECT 'Payments',      COUNT(*) FROM dbo.Payments;
 GO
+
+

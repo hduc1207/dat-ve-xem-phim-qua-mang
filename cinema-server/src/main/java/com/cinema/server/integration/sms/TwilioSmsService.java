@@ -91,11 +91,20 @@ public class TwilioSmsService implements SmsService {
     }
 
     private String normalizeVietnamPhone(String rawPhone) {
-        String trimmed = rawPhone.trim().replaceAll("\\s+", "");
-        if (trimmed.startsWith("0")) {
-            return "+84" + trimmed.substring(1);
+        String cleaned = rawPhone.trim().replaceAll("[\\s.-]+", "");
+        if (cleaned.startsWith("+840")) {
+            return "+84" + cleaned.substring(4);
         }
-        return trimmed;
+        if (cleaned.startsWith("840")) {
+            return "+84" + cleaned.substring(3);
+        }
+        if (cleaned.startsWith("84") && cleaned.length() >= 11) {
+            return "+" + cleaned;
+        }
+        if (cleaned.startsWith("0")) {
+            return "+84" + cleaned.substring(1);
+        }
+        return cleaned;
     }
 
     private String urlEncode(String s) {

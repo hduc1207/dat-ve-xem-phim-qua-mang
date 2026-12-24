@@ -350,6 +350,38 @@ class HighSeverityFixesTest {
         }
     }
 
+    @Test
+    void expiredLink_withinConfirmMarginShouldKeepSeatsHeld() throws Exception {
+        TestSeatRepo seatRepo = new TestSeatRepo();
+        TestBookingRepo bookingRepo = new TestBookingRepo(seatRepo);
+        ClientSessionRegistry registry = new ClientSessionRegistry();
+        TicketManager ticketManager = new TicketManager(
+                new MovieRepository(null), new ShowtimeRepository(null), seatRepo, registry, 300, 8);
+        BookingService service = new BookingService(bookingRepo, ticketManager, registry,
+                Map.of(PaymentMethod.PAYOS, new FakePayOsGateway()), null, 300, 60);
+        User owner = new User("USR-1", "Nguyen A", "a@example.com", "0901234567");
+
+        ticketManager.holdSeats("ST-01", List.of("A1"), "CLI-1");
+        PaymentInitResponse init = service.initPayment(
+                new ConfirmBookingRequest("ST-01", List.of("A1"), owner, PaymentMethod.PAYOS), "CLI-1");
+
+        // Link QR báo EXPIRED nhưng đang trong 60s vùng đệm -> chưa hủy đơn, chưa nhả ghế
+        service.handlePaymentCallback(PaymentMethod.PAYOS,
+                new PaymentGateway.PaymentCallbackResult(true, false, true, init.getBookingId(),
+                        "TX-EXP", null, "Link thanh toán payOS đã EXPIRED"),
+                "POLL:EXPIRED");
+        assertEquals(SeatStatus.HOLDING, seatRepo.seats.get("A1").getStatus());
+        assertEquals(BookingStatus.PENDING_PAYMENT, bookingRepo.persisted.get(init.getBookingId()).status());
+
+        // Webhook/poll báo PAID về trễ trong vùng đệm vẫn chốt vé thành công
+        service.handlePaymentCallback(PaymentMethod.PAYOS,
+                new PaymentGateway.PaymentCallbackResult(true, true, init.getBookingId(),
+                        "TX-LATE-OK", BigDecimal.valueOf(90000), "PAID"),
+                "POLL:PAID");
+        assertEquals(SeatStatus.BOOKED, seatRepo.seats.get("A1").getStatus());
+        assertEquals(BookingStatus.PAID, bookingRepo.persisted.get(init.getBookingId()).status());
+    }
+
     private static final class TestSeatRepo extends SeatRepository {
         final Map<String, Seat> seats = new LinkedHashMap<>();
 

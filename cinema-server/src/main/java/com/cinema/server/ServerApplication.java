@@ -69,7 +69,7 @@ public class ServerApplication {
         } catch (Exception e) {
             log.error("Không thể khởi tạo kết nối SQL Server ({}). Chi tiết: {}",
                     config.getDbJdbcUrl(), e.getMessage());
-            log.error("Hãy chắc chắn bạn đã chạy cinema_booking_db.sql trên đúng SQL Server instance ở {}:{}.",
+            log.error("Hãy chắc chắn bạn đã chạy cinema_booking_full.sql trên đúng SQL Server instance ở {}:{}.",
                     config.getDbHost(), config.getDbPort());
             System.exit(1);
             return;

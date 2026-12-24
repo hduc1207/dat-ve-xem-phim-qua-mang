@@ -55,6 +55,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
             PaymentMethod paymentMethod,
             BigDecimal totalAmount,
             Instant holdExpiresAt,
+            Instant seatHoldExpiresAt,
             String paymentUrl,
             String qrData) {
     }
@@ -81,6 +82,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
     private final long paymentConfirmMarginSeconds;
 
     private final ConcurrentHashMap<String, PendingBookingContext> pendingBookings = new ConcurrentHashMap<>();
+    private final Set<String> expiredLinkLogged = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, AbandonedPayment> abandonedPayments = new ConcurrentHashMap<>();
     private final Map<String, CompletedBookingCacheEntry> completedBookings = Collections.synchronizedMap(
             new LinkedHashMap<>(256, 0.75f, true) {
@@ -194,6 +196,10 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 ? pendingRecord.userId()
                 : request.getCustomer().getId();
 
+        Instant effectiveSeatHoldUntil = pendingRecord.holdExpiresAt() != null
+                ? pendingRecord.holdExpiresAt()
+                : seatHoldUntil;
+
         PendingBookingContext context = new PendingBookingContext(
                 pendingRecord.bookingId(),
                 resolvedUserId,
@@ -204,6 +210,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 method,
                 pendingRecord.totalAmount(),
                 linkExpiresAt,
+                effectiveSeatHoldUntil,
                 paymentUrl,
                 qrData);
         pendingBookings.put(pendingRecord.bookingId(), context);
@@ -322,11 +329,26 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         }
 
         // Chỉ khi chữ ký HỢP LỆ và đúng phương thức mà cổng thanh toán báo thất bại ->
-        // mới hủy đơn & nhả ghế
+        // mới hủy đơn & nhả ghế (riêng EXPIRED vẫn chờ hết vùng đệm seatHoldExpiresAt để đón webhook/poll trễ)
         if (!callbackResult.success()) {
+            if (callbackResult.linkExpired()
+                    && context.seatHoldExpiresAt() != null
+                    && Instant.now().isBefore(context.seatHoldExpiresAt())) {
+                if (expiredLinkLogged.add(bookingId)) {
+                    log.info("Link thanh toán đơn {} đã hết hạn trên payOS, giữ ghế chờ đối soát tới {}",
+                            bookingId, context.seatHoldExpiresAt());
+                }
+                return;
+            }
             if (pendingBookings.remove(bookingId, context)) {
-                markBookingStatusQuietly(bookingId, BookingStatus.FAILED, callbackResult.message());
-                notifyPayment(context, PaymentStage.CANCELLED, callbackResult.message() + ", ghế được nhả");
+                expiredLinkLogged.remove(bookingId);
+                BookingStatus failStatus = callbackResult.linkExpired() ? BookingStatus.EXPIRED : BookingStatus.FAILED;
+                PaymentStage stage = callbackResult.linkExpired() ? PaymentStage.EXPIRED : PaymentStage.CANCELLED;
+                markBookingStatusQuietly(bookingId, failStatus, callbackResult.message());
+                notifyPayment(context, stage, callbackResult.message() + ", ghế được nhả");
+                if (callbackResult.linkExpired()) {
+                    watchForLatePayment(context, true);
+                }
                 ticketManager.releaseSeats(context.showtimeId(), context.seatIds(), context.clientId());
             }
             throw new CinemaException(ErrorCode.PAYMENT_FAILED, callbackResult.message());
@@ -407,6 +429,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                         Instant.now());
             } catch (SeatHoldExpiredException ex) {
                 pendingBookings.remove(bookingId);
+            expiredLinkLogged.remove(bookingId);
                 if (fromExternalPayment) {
                     // C-04: Khách đã trả tiền nhưng ghế hết hạn -> ghi nhận PAID_EXPIRED để hoàn
                     // tiền
@@ -424,6 +447,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
             }
 
             pendingBookings.remove(bookingId);
+            expiredLinkLogged.remove(bookingId);
             BookingResultResponse response = new BookingResultResponse(
                     bookingId,
                     BookingStatus.PAID,
@@ -545,6 +569,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
         if (!pendingBookings.remove(bookingId, pending)) {
             return !completedBookings.containsKey(bookingId);
         }
+        expiredLinkLogged.remove(bookingId);
         markBookingStatusQuietly(bookingId, BookingStatus.CANCELLED, "CLIENT_CANCELLED");
         notifyPayment(pending, PaymentStage.CANCELLED, "khách bấm hủy đơn");
         watchForLatePayment(pending, true);
@@ -707,6 +732,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
             }
             boolean overlaps = context.seatIds().stream().anyMatch(releasedSeatIds::contains);
             if (overlaps && pendingBookings.remove(context.bookingId(), context)) {
+                expiredLinkLogged.remove(context.bookingId());
                 markBookingStatusQuietly(context.bookingId(), targetStatus, reason);
                 notifyPayment(context, expired ? PaymentStage.EXPIRED : PaymentStage.CANCELLED,
                         expired ? "hết giờ giữ ghế" : "khách đăng xuất / mất kết nối");
@@ -739,6 +765,7 @@ public class BookingService implements ClientHandler.BookingCommandDelegate, Tic
                 persisted.customer(),
                 persisted.paymentMethod(),
                 persisted.totalAmount(),
+                null,
                 null,
                 null,
                 null);

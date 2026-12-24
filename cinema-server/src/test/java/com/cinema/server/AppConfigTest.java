@@ -13,8 +13,8 @@ class AppConfigTest {
         AppConfig config = new AppConfig();
 
         assertEquals(8888, config.getServerPort());
-        assertEquals(60, config.getSeatHoldDurationSeconds());
-        assertEquals(60, config.getPaymentLinkTtlSeconds());
+        assertEquals(300, config.getSeatHoldDurationSeconds());
+        assertEquals(300, config.getPaymentLinkTtlSeconds());
         assertEquals(30, config.getSessionReconnectGraceSeconds());
         assertTrue(config.isTlsEnabled());
         assertTrue(config.isDiscoveryEnabled());

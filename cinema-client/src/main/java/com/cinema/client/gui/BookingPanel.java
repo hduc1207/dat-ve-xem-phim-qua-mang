@@ -501,7 +501,12 @@ public class BookingPanel extends JPanel {
 
     public void onHoldExpired() {
         countdownRing.reset();
-        frame.toast("Hết thời gian giữ ghế! Ghế đã được trả lại cho người khác.", UiUtils.DANGER);
+        if (controller != null && controller.isLastExpiredPaymentLink()) {
+            frame.toast("Hết hạn thanh toán mã QR! Ghế vẫn được giữ thêm ít phút để đối soát giao dịch.",
+                    UiUtils.SEAT_OTHER_HOLD);
+        } else {
+            frame.toast("Hết thời gian giữ ghế! Ghế đã được trả lại cho người khác.", UiUtils.DANGER);
+        }
         reloadSeats();
     }
 

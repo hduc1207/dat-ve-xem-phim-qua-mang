@@ -161,7 +161,7 @@ public class AppConfig {
     }
 
     public int getSeatHoldDurationSeconds() {
-        return Math.max(1, getIntSecretOrProperty("SEAT_HOLD_DURATION_SECONDS", "seat.hold.duration.seconds", 60));
+        return Math.max(1, getIntSecretOrProperty("SEAT_HOLD_DURATION_SECONDS", "seat.hold.duration.seconds", 300));
     }
 
     public int getSeatCleanupIntervalSeconds() {

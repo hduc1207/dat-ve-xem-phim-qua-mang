@@ -36,12 +36,11 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
 
 ### 1.2. Module `cinema-server` (`com.cinema.server`)
 * **Khởi chạy & Cấu hình (`config/`, `resources/`)**:
-  * `ServerApplication` & `ServerGuiApplication`: điểm khởi chạy Server (hỗ trợ `--headless` để tắt GUI), lắp ráp toàn bộ dịch vụ và `shutdown-hook` giải phóng tài nguyên.
+  * `ServerApplication`: điểm khởi chạy Server (mặc định mở `ServerDashboardFrame`, hỗ trợ `--headless` để tắt GUI khi chạy nền), lắp ráp toàn bộ dịch vụ và `shutdown-hook` giải phóng tài nguyên.
   * `AppConfig`: nạp cấu hình từ `application.properties` kết hợp `.env` qua `dotenv-java` (tìm ở thư mục gốc hoặc `cinema-server/.env`), cho phép ghi đè qua biến môi trường các thông số TLS, DB (`DB_TRUST_SERVER_CERTIFICATE`), payOS (`PAYOS_*`), SMTP (`SMTP_*`), Twilio và thời gian giữ ghế/thanh toán (`SEAT_HOLD_DURATION_SECONDS`, `PAYMENT_LINK_TTL_SECONDS`, `PAYMENT_CONFIRM_MARGIN_SECONDS`, `SEAT_CLEANUP_INTERVAL_SECONDS`).
   * `DatabaseManager`: quản lý Connection Pool **HikariCP** (`maxSize = 20`) tới SQL Server và chuẩn hóa đọc/ghi `Instant` theo múi giờ **UTC** vào `DATETIME2`.
   * **Script DB (`resources/db/`)**:
-    * [cinema_booking_full.sql](cinema-server/src/main/resources/db/cinema_booking_full.sql): **1 file script đầy đủ hợp nhất** cho toàn bộ dự án (idempotent — tự tạo `CinemaBookingDB`, 8 bảng, index, toàn bộ migration mới nhất và dữ liệu mẫu gồm 4 tài khoản khách hàng, 6 phim, 4 phòng chiếu, 10 suất chiếu, 320 ghế và 2 đơn vé mẫu).
-    * Các file lẻ cũ vẫn giữ để tham khảo lịch sử phát triển (`cinema_booking_db.sql`, `migration_user_auth.sql`, `migration_bookings_high_fixes.sql`, `migration_payos.sql`, `seed_more_demo_data.sql`).
+    * [cinema_booking_full.sql](cinema-server/src/main/resources/db/cinema_booking_full.sql): **script hợp nhất duy nhất** cho toàn bộ dự án (idempotent — tự tạo `CinemaBookingDB`, 8 bảng, index, toàn bộ migration mới nhất và dữ liệu mẫu gồm 4 tài khoản khách hàng, 6 phim, 4 phòng chiếu, 20 suất chiếu dùng ngày động theo `GETDATE()`, 640 ghế và 2 đơn vé mẫu).
 * **Tầng Truy vấn SQL Server (`repository/`)**:
   * `UserRepository`, `MovieRepository`, `ShowtimeRepository`, `SeatRepository` (giữ ghế *All-or-Nothing* trong SQL Transaction, sắp xếp `seatIds` chống deadlock, đếm ghế đang giữ, gia hạn giữ ghế, thu hồi theo suất chiếu, thống kê theo suất chiếu), `BookingRepository` (lưu `SeatIds` + `HeldByClientId` phục vụ khôi phục khi restart, xuất vé + `QrContent`, `PAID_EXPIRED`, thống kê vé & doanh thu).
 * **Lõi Mạng & Giám sát (`network/`, `monitor/`, `gui/`)**:
@@ -76,7 +75,7 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
 * **`gui/` (`gui/components/`)**: giao diện Swing + FlatLaf (*Cinematic Dark Theater*):
   * `MainFrame`, `LoginPanel` (tìm Server LAN qua UDP, đăng nhập/đăng ký, mở `ForgotPasswordDialog`), `BookingPanel` (sơ đồ ghế realtime, `CountdownRing`, `ScreenView`, `SeatView`, `NetworkPanel` theo dõi gói tin & ping, `Toast`), `PaymentDialog` (tạo QR VietQR & tự hoàn tất khi nhận `BOOKING_COMPLETED`), `MyBookingsDialog`, `TicketDialog` (hiển thị ảnh mã QR vé ZXing), `UiUtils`.
   * Toàn bộ cập nhật giao diện từ Server Push được bọc qua `SwingUtilities.invokeLater(...)`; các lệnh mạng chạy nền qua `SwingWorker`.
-* **Entry points & E2E**: `ClientGuiApplication` (GUI Swing), `ClientApplication` (console tương tác), `LiveDemoScript` (kịch bản kiểm thử E2E tự động với 2 Client thật).
+* **Entry points & E2E**: `ClientGuiApplication` (giao diện Swing chính), `LiveDemoScript` (kịch bản kiểm thử E2E tự động với 2 Client thật).
 
 ### 1.4. Mô hình phân quyền hiện tại & Định hướng mở rộng
 * Dự án áp dụng mô hình **mọi tài khoản trên Client đều là khách hàng (`CUSTOMER`)**, còn **toàn bộ thao tác giám sát & vận hành rạp đặt trực tiếp trên `ServerDashboardFrame`** (không có màn hình Admin ở phía Client, và dữ liệu mẫu không tạo tài khoản `USR-ADMIN`).
@@ -93,14 +92,12 @@ Chứa toàn bộ hợp đồng giao tiếp và thực thể dữ liệu dùng c
 flowchart LR
     subgraph CLIENT["cinema-client"]
         GUI["ClientGuiApplication (MainFrame / Swing)"]
-        CA["ClientApplication (Console)"]
         BC["BookingController + ClientEventListener"]
         SC["ServerConnection (SSLSocket / Heartbeat / Reconnect)"]
         SLT["ServerListenerThread + RequestCallbackRegistry"]
         UDP_C["UdpServerDiscovery"]
 
         GUI --> BC
-        CA --> BC
         BC --> SC
         BC --> UDP_C
         SC --> SLT
@@ -331,7 +328,7 @@ sequenceDiagram
    Script tạo thư mục `dist\CinemaClient\` (~60 MB) kèm runtime `jlink` thu gọn (thêm `-NoRuntime` nếu máy Client đã có Java 24+).
 
 **Trên 2 Máy Client:**
-1. Nếu dùng bản đóng gói: chép `CinemaClient` vào đường dẫn **không dấu** (ví dụ `C:\CinemaClient`) và mở `Chay-Client.bat`. Hoặc chạy trực tiếp trong IDE lớp `ClientGuiApplication` (giao diện Swing) / `ClientApplication` (console).
+1. Nếu dùng bản đóng gói: chép `CinemaClient` vào đường dẫn **không dấu** (ví dụ `C:\CinemaClient`) và mở `Chay-Client.bat`. Hoặc chạy trực tiếp trong IDE lớp `ClientGuiApplication`.
 2. Trên màn hình đăng nhập, bấm **"Tìm Server trong LAN (UDP)"** (hoặc nhập thủ công IP LAN của máy Server + port `8888`, giữ tick `Mã hóa TLS`) → bấm **Kết nối**.
 3. Máy Client 1 đăng nhập `demo1@cinema.vn` (`Demo@123`), Máy Client 2 đăng nhập `demo2@cinema.vn` (`Demo@123`) → chọn cùng một suất chiếu để kiểm chứng giữ ghế realtime và chống Race Condition.
 

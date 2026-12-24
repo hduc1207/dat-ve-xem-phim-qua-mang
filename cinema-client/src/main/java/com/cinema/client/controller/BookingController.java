@@ -49,6 +49,7 @@ public class BookingController implements AutoCloseable {
     private volatile User currentUser;
     private volatile String currentShowtimeId;
     private volatile Instant holdExpiresAt;
+    private volatile boolean lastExpiredPaymentLink;
 
     /** Sửa lỗi #6: độ lệch đồng hồ (giờ Server - giờ Client), tính từ timestamp của mỗi phản hồi. */
     private volatile long clockOffsetMillis;
@@ -303,7 +304,7 @@ public class BookingController implements AutoCloseable {
         Message res = request(MessageType.HOLD_SEATS, new HoldSeatRequest(showtimeId, seatIds));
         HoldSeatResponse holdResponse = res.getPayloadAs(HoldSeatResponse.class);
         // Sửa lỗi #3: giữ ghế lần 2 KHÔNG gia hạn ghế của lần 1 -> đồng hồ phải đếm theo hạn SỚM NHẤT
-        startCountdown(earliest(holdExpiresAt, holdResponse.getHoldExpiresAt()));
+        startCountdown(earliest(holdExpiresAt, holdResponse.getHoldExpiresAt()), false);
         return holdResponse;
     }
 
@@ -324,9 +325,9 @@ public class BookingController implements AutoCloseable {
                 new ConfirmBookingRequest(showtimeId, seatIds, effectiveCustomer, paymentMethod)
         );
         PaymentInitResponse init = res.getPayloadAs(PaymentInitResponse.class);
-        // Sửa lỗi #3: INIT_PAYMENT đã gia hạn giữ ghế trên Server -> đồng hồ Client đếm lại theo hạn mới
+        // Sửa lỗi #3: INIT_PAYMENT đã gia hạn giữ ghế trên Server -> đồng hồ Client đếm theo hạn link thanh toán
         if (init != null && init.getHoldExpiresAt() != null) {
-            startCountdown(init.getHoldExpiresAt());
+            startCountdown(init.getHoldExpiresAt(), true);
         }
         return init;
     }
@@ -362,8 +363,13 @@ public class BookingController implements AutoCloseable {
         return current.isBefore(candidate) ? current : candidate;
     }
 
-    private synchronized void startCountdown(Instant expiresAt) {
+    public boolean isLastExpiredPaymentLink() {
+        return lastExpiredPaymentLink;
+    }
+
+    private synchronized void startCountdown(Instant expiresAt, boolean paymentLinkCountdown) {
         stopCountdown();
+        this.lastExpiredPaymentLink = false;
         this.holdExpiresAt = expiresAt;
         if (expiresAt == null) {
             return;
@@ -371,6 +377,7 @@ public class BookingController implements AutoCloseable {
         this.countdownTask = countdownExecutor.scheduleAtFixedRate(() -> {
             long remainingMillis = Duration.between(serverNow(), expiresAt).toMillis();
             if (remainingMillis <= 0) {
+                this.lastExpiredPaymentLink = paymentLinkCountdown;
                 stopCountdown();
                 for (ClientEventListener listener : listeners) {
                     listener.onHoldCountdownTick(0);

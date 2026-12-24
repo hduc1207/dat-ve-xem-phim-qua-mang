@@ -4,9 +4,12 @@ import com.cinema.client.controller.BookingController;
 import com.cinema.client.controller.ClientEventListener;
 import com.cinema.shared.enums.BookingStatus;
 import com.cinema.shared.enums.PaymentMethod;
+import com.cinema.shared.enums.SeatStatus;
+import com.cinema.shared.model.Seat;
 import com.cinema.shared.model.Showtime;
 import com.cinema.shared.protocol.dto.BookingResultResponse;
 import com.cinema.shared.protocol.dto.PaymentInitResponse;
+import com.cinema.shared.protocol.dto.SeatUpdateEvent;
 
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -40,13 +43,43 @@ public class PaymentDialog extends JDialog {
     private PaymentInitResponse pending;       // đơn đã tạo (chờ thanh toán)
     private BookingResultResponse result;      // kết quả cuối cùng (đã thanh toán)
 
-    /** Nghe gói push BOOKING_COMPLETED trong lúc hộp thoại đang mở (Server chốt vé khi payOS báo đã nhận tiền). */
+    /** Nghe gói push BOOKING_COMPLETED / hết hạn trong lúc hộp thoại đang mở. */
     private final ClientEventListener pushListener = new ClientEventListener() {
         @Override
         public void onBookingCompleted(BookingResultResponse r) {
             SwingUtilities.invokeLater(() -> {
                 if (pending != null && pending.getBookingId().equals(r.getBookingId())) {
                     finish(r);
+                }
+            });
+        }
+
+        @Override
+        public void onHoldExpired() {
+            SwingUtilities.invokeLater(() -> {
+                if (pending != null && result == null && controller.isLastExpiredPaymentLink()) {
+                    openBrowserButton.setEnabled(false);
+                    bookingInfo.setText("<html>Mã đơn: <b>" + pending.getBookingId()
+                            + "</b> — <font color='#F2C94C'>Đã hết hạn mã QR thanh toán.</font><br>"
+                            + "Nếu bạn vừa chuyển khoản, hãy bấm <b>Kiểm tra trạng thái</b> để đối soát trong thời gian giữ ghế dự phòng.</html>");
+                }
+            });
+        }
+
+        @Override
+        public void onSeatsUpdated(SeatUpdateEvent event) {
+            SwingUtilities.invokeLater(() -> {
+                if (pending == null || result != null || !showtime.getId().equals(event.getShowtimeId())) {
+                    return;
+                }
+                boolean seatReleased = event.getUpdatedSeats().stream()
+                        .anyMatch(s -> seatIds.contains(s.getSeatId()) && s.getStatus() == SeatStatus.AVAILABLE);
+                if (seatReleased) {
+                    openBrowserButton.setEnabled(false);
+                    checkButton.setEnabled(false);
+                    cancelButton.setEnabled(false);
+                    bookingInfo.setText("<html>Mã đơn: <b>" + pending.getBookingId()
+                            + "</b> — <font color='#EB5757'>Đã hết thời gian giữ ghế, ghế đã được nhả.</font></html>");
                 }
             });
         }
